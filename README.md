@@ -27,6 +27,7 @@ JunoScript — экспериментальный интерпретируемы
 - [Строки и RegEx](#строки-и-regex)
 - [Модули и TypeScript](#модули-и-typescript)
 - [Стандартные модули](#стандартные-модули)
+- [JunoSQL и SQLite](#junosql-и-sqlite)
 - [VS Code](#vs-code)
 - [Тестовые программы](#тестовые-программы)
 
@@ -1010,7 +1011,7 @@ const queue = Queue(1, 2, 3)  # Queue<number>
 ```junoscript
 import {
     Partial, Required, Readonly,
-    Pick, Omit, KeyOf, Exclude
+    Pick, Omit, KeyOf, Exclude, Keys, Items
 } from 'juno:types'
 ```
 
@@ -1028,6 +1029,9 @@ type NamedUser = Pick<User, 'name'>
 type UserWithoutAge = Omit<User, 'age'>
 type UserKey = KeyOf<User>
 type NonAgeKey = Exclude<UserKey, 'age'>
+
+const keys = Keys<User>() # ['name', 'age', 'active']
+const statuses = Items<'draft' | 'published'>()
 ```
 
 ### Indexed access и typeof
@@ -1056,6 +1060,14 @@ type Values = {
 ```junoscript
 type IsString<T> = T is string ? true : false
 type Result = IsString<'Juno'>
+
+type Display<T is object> = {
+    [key: KeyOf<T>]: (
+        T[key] is { varchar: number } ? string
+        : T[key] is { numeric: number } ? number
+        : T[key]
+    )
+}
 ```
 
 Примеры: [`Tests/testGenericTypes.jn`](./Tests/testGenericTypes.jn), [`Tests/TestGenericTypes2.jn`](./Tests/TestGenericTypes2.jn), [`Tests/testGenericTypes3.jn`](./Tests/testGenericTypes3.jn), [`Tests/testGenericTypes4.jn`](./Tests/testGenericTypes4.jn).
@@ -1262,6 +1274,18 @@ const scaled = scaleNumbers(profile.scores, 2)
 import { console, Math, Number, String, Boolean } from 'juno'
 ```
 
+`Uint8Array` и `Buffer` создают нативные байтовые значения, которые можно передавать в Node.js и записывать в SQLite как `BLOB`.
+
+```junoscript
+import { Buffer, Encoding, Uint8Array } from 'juno'
+
+const bytes = Uint8Array([0, 255])
+const encoding: Encoding = 'utf8'
+const payload = Buffer.from({ id: 7 }, encoding)
+```
+
+`Buffer.from<T>()` кодирует строку или сериализует обычный объект в JSON. Для массива байтов или `Uint8Array` результат содержит исходные байты.
+
 ### `juno:node`
 
 ```junoscript
@@ -1297,9 +1321,11 @@ import {
     Object, Random,
     Error, Result, ok,
     Partial, Required, Readonly,
-    Pick, Omit, KeyOf, Exclude
+    Pick, Omit, KeyOf, Exclude, Keys, Items, Date
 } from 'juno:types'
 ```
+
+`Date()` создаёт текущую дату. Можно передать строку ISO 8601, Unix-время в миллисекундах или другую дату для копирования.
 
 ### `juno:async`
 
@@ -1372,6 +1398,39 @@ expect.not.toThrow(() => RegEx('abc'))
 `toThrow` проверяет исключение во время выполнения. Ошибка статического анализа останавливает запуск до вызова матчёра. Для функции, возвращающей `Result`, можно проверить поля `ok` и `error`.
 
 Кроме основных matcher-ов доступны asymmetric matchers (`anything`, `objectContaining`, `arrayContaining`), `spyOn`, управление mock-ами, `describe`/`test`/`it`, hooks и fake timers. Ошибка assertion завершает `junode` с ненулевым exit code.
+
+## JunoSQL и SQLite
+
+Модуль [JunoSQL](./JunoSQL/SQLiteTableORM.jn) работает через встроенный `node:sqlite`. Второй аргумент `SQLiteTable<T>()` задаёт путь к файлу базы. По умолчанию используется `:memory:`.
+
+Пример для файла `.jn` в корне проекта:
+
+```junoscript
+import { SQLiteTable } from './JunoSQL/SQLiteTableORM.jn'
+
+type Person = { primaryKey: number, name: string }
+
+fun example() =
+    const people = SQLiteTable<Person>('people')
+    await people.createTable()
+
+    const names = await people.select({ fields: 'name' })
+    await people.update({
+        where: (person: Person) => person.primaryKey == 2,
+        newObject: { name: 'Grace' }
+    })
+    await people.delete({ where: (person: Person) => person.primaryKey == 3 })
+    await people.close()
+
+example()
+```
+
+- `createTable()` берёт имена колонок из `Keys<T>()` и создаёт ограничение `PRIMARY KEY NOT NULL` на колонке `primaryKey`. Остальные колонки создаются без объявления SQL-типа.
+- `select()` всегда возвращает массив. Без `where` возвращаются все строки. В `fields` можно передать имя колонки, массив имён или `'*'`. Предикат `where` получает строку целиком, даже если результат содержит только выбранные колонки.
+- `update({ where, newObject })` обновляет переданные поля у совпавших строк.
+- `delete({ where })` удаляет совпавшие строки. Явный вызов `delete({ where: '*' })` удаляет все строки, сохраняя таблицу. `dropTable()` удаляет саму таблицу.
+
+`Entity<T>` преобразует описания `{ varchar: number }` и `{ numeric: number }` в `string` и `number`, а `{ blob: V }` — в `V` на уровне типов JunoScript. `insert()` пока остаётся заготовкой.
 
 ## VS Code
 
@@ -1468,6 +1527,8 @@ npm run test:juno
 | [`testTypeInference.jn`](./Tests/testTypeInference.jn) | Inference переменных, массивов и объектов |
 | [`testTyping.jn`](./Tests/testTyping.jn) | Примитивы, conversions, unions, narrowing `any` |
 | [`testArray.jn`](./Tests/testArray.jn) | Array, Range, Tuple, destructuring, readonly arrays |
+| [`testBytes.jn`](./Tests/testBytes.jn) | Uint8Array, Buffer, Encoding |
+| [`testDate.jn`](./Tests/testDate.jn) | Создание, копирование и проверка Date |
 | [`testObject.jn`](./Tests/testObject.jn) | Accessors, sealed, callable objects, helpers |
 | [`testIterable.jn`](./Tests/testIterable.jn) | Iterable API и spread |
 | [`testSet.jn`](./Tests/testSet.jn) | Set и ValueSet |

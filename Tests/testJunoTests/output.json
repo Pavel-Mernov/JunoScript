@@ -305,6 +305,21 @@
     ["'promise chain result:'","21"],
     ["'timeout: completed'"]
   ],
+  "testBytes.jn": [
+    ["'Uint8Array:'","3","65","0","255"],
+    ["'Uint8Array factories:'","65","9","0"],
+    ["'Buffer text:'","'Привет'","'AB'"],
+    ["'Buffer bytes:'","'4100ff'","'AA'","'0000'"],
+    ["'Buffer JSON:'","'{\"id\":7,\"active\":true}'"],
+    ["'Byte types:'","true","false","true"]
+  ],
+  "testDate.jn": [
+    ["'Date epoch:'","'1970-01-01T00:00:00.000Z'","0"],
+    ["'Date UTC:'","2024","1","29"],
+    ["'Date copy:'","'2024-02-29T12:34:56.789Z'","'1970-01-01T00:00:00.000Z'"],
+    ["'Date type:'","true","false","false"],
+    ["'Invalid Date JSON:'","null"]
+  ],
   "testObject.jn": [
     ["'=== Object tests ==='"],
     ["'keys:'","[ 'name', 'age', 'nested' ]"],
@@ -367,6 +382,10 @@
     ["'deep clone changed independently:'","2","3"],
     ["'deep freeze values:'","1","2"],
     ["'deep frozen copy:'","1","2"],
+    ["'Keys object type:'","[ 'name', 7, 'active' ]"],
+    ["'Items object keys:'","[ 'name', 7, 'active' ]"],
+    ["'Keys empty object:'","[]"],
+    ["'Items literal union:'","[ 'left', 10, 'right' ]"],
     ["'=== Object tests complete ==='"]
   ],
   "testMath.jn": [

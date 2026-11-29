@@ -25,7 +25,9 @@ export type {
     ThisParameterType,
     ThisType
 } from './types'
-export { Range } from './juno'
+export { Buffer, Range, Uint8Array } from './juno'
+export { Date } from './types'
+export type { Encoding } from './bytes'
 export type { Error } from './juno'
 export type { Iterable } from './juno-types'
 

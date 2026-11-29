@@ -1,0 +1,15 @@
+import { outputFor } from './output.cjs'
+import { Buffer, Encoding, Uint8Array } from 'juno'
+
+const checkOutput = outputFor('testBytes.jn')
+const encoding: Encoding = 'utf8'
+const bytes: Uint8Array = Uint8Array([65, 256, -1])
+const text: Buffer = Buffer.from<string>('Привет', encoding)
+const payload = Buffer.from({ id: 7, active: true }, encoding)
+
+checkOutput('Uint8Array:', bytes.length, bytes[0], bytes[1], bytes[2])
+checkOutput('Uint8Array factories:', Uint8Array.from(bytes)[0], Uint8Array.of(8, 9)[1], Uint8Array(2)[1])
+checkOutput('Buffer text:', text.toString(encoding), Buffer.from('4142', 'hex').toString())
+checkOutput('Buffer bytes:', Buffer.from(bytes).toString('hex'), Buffer.alloc(2, 65).toString(), Buffer(2).toString('hex'))
+checkOutput('Buffer JSON:', payload.toString(encoding))
+checkOutput('Byte types:', isType<Uint8Array>(text), isType<Buffer>(bytes), Buffer.isBuffer(text))

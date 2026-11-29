@@ -26,11 +26,11 @@ async function importCandidates(document: vscode.TextDocument, name: string): Pr
     }
 
     const standardModules: Record<string, string[]> = {
-        juno: ['console', 'Math', 'types', 'Error', 'Range', 'Iterable', 'Boolean', 'Number', 'String'],
+        juno: ['console', 'Math', 'types', 'Error', 'Range', 'Iterable', 'Boolean', 'Number', 'String', 'Uint8Array', 'Buffer', 'Encoding'],
         'juno:node': ['console', 'Path', 'readEnv'],
         'juno:node:fs': ['FileStat', ...['readFile', 'writeFile', 'appendFile', 'exists', 'mkdir', 'readdir', 'remove', 'rename', 'copyFile', 'stat'].flatMap(name => [name, `${name}Sync`])],
         'juno:async': ['Promise', 'RejectedResult', 'TimerHandle', 'ImmediateHandle', 'AsyncCallback', 'FetchInput', 'FetchOptions', 'FetchResponse', 'setTimeout', 'setInterval', 'clearTimeout', 'clearInterval', 'setImmediate', 'clearImmediate', 'queueMicrotask', 'fetch'],
-        'juno:types': ['Iterable', 'Range', 'Array', 'Set', 'ValueSet', 'Map', 'ValueMap', 'Queue', 'Object', 'Boolean', 'Tuple', 'Random', 'Error', 'Result', 'ok', 'Partial', 'Required', 'Readonly', 'Pick', 'Omit', 'KeyOf', 'Exclude', 'Items']
+        'juno:types': ['Iterable', 'Range', 'Array', 'Set', 'ValueSet', 'Map', 'ValueMap', 'Queue', 'Object', 'Boolean', 'Tuple', 'Random', 'Error', 'Result', 'ok', 'Partial', 'Required', 'Readonly', 'Pick', 'Omit', 'KeyOf', 'Exclude', 'Items', 'Keys', 'Date']
     }
     for (const [module, exports] of Object.entries(standardModules)) if (exports.includes(name)) {
         seen.add(module)

@@ -14,6 +14,6 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["Lexer/lexer.ts", "Lexer/parser.ts", "Modules/**/*.ts", "Runtime/**/*.ts", "CLI/**/*.ts"],
+  "include": ["Lexer/lexer.ts", "Lexer/parser.ts", "Modules/**/*.ts", "Runtime/**/*.ts", "CLI/**/*.ts", "JunoSQL/**/*.ts"],
   "exclude": ["node_modules", "dist", "Lexer/**/*.test.ts"]
 }

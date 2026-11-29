@@ -120,6 +120,13 @@ export const Omit = (input: unknown, keys: unknown) => {
 
 // The interpreter materializes Items<T>() from its compile-time literal type argument.
 export const Items = () => [] as (string | number)[]
+export const Keys = () => [] as (string | number)[]
 
-export const types = { Partial, Required, Readonly, Pick, Omit, KeyOf, Exclude, Items }
+function createDate(value?: string | number | Date): Date {
+    if (value === undefined) return new Date()
+    return new Date(value instanceof Date ? value.getTime() : value)
+}
+export { createDate as Date }
+
+export const types = { Partial, Required, Readonly, Pick, Omit, KeyOf, Exclude, Items, Keys, Date: createDate }
 export default types

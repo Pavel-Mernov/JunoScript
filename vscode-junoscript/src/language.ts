@@ -1,6 +1,7 @@
 // @ts-nocheck -- this analyzer is bundled by esbuild for the VS Code extension.
-import { Expression, Loc, MatchPattern, Parameter, Statement, TypeMember, TypeNode, parse } from '../../Lexer/parser'
+import { Expression, Loc, MatchPattern, Parameter, Statement, TypeMember, TypeNode, indexedTypeQuery, parse } from '../../Lexer/parser'
 import { resolveImport, siblingDeclaration } from '../../Runtime/resolve-import'
+import { encodings } from '../../Modules/bytes'
 
 export type HoverInfo = {
     line: number
@@ -238,7 +239,10 @@ export function printType(type: TypeNode): string {
         case 'LiteralType': return typeof type.value === 'string' ? JSON.stringify(type.value) : String(type.value)
         case 'GenericType': return `${type.name}<${type.args.map(printType).join(', ')}>`
         case 'IndexedAccessType': return `${printType(type.object)}[${printType(type.index)}]`
-        case 'TypeOfType': return `typeof<…>`
+        case 'TypeOfType': {
+            const indexed = indexedTypeQuery(type.expression)
+            return indexed ? `typeof<${printType(indexed)}>` : 'typeof<…>'
+        }
         case 'ConditionalType': return `${printType(type.check)} is ${printType(type.target)} ? ${printType(type.consequent)} : ${printType(type.alternate)}`
         case 'UnionType': return type.types.map(printType).join(' | ')
         case 'IntersectionType': return type.types.map(printType).join(' & ')
@@ -263,7 +267,8 @@ export function printType(type: TypeNode): string {
         case 'FunctionType': {
             const params = type.params.map((param, index) => {
                 const name = type.paramNames?.[index]
-                return name ? `${name}: ${printType(param)}` : printType(param)
+                const optional = type.optionalFrom !== undefined && index >= type.optionalFrom
+                return name ? `${name}${optional ? '?' : ''}: ${printType(param)}` : printType(param)
             })
             if (type.rest) params.push(`...${type.restName ?? 'args'}: ${printType(type.rest)}`)
             const generics = type.genericParameters?.map(({ name, constraint, defaultType }) =>
@@ -327,17 +332,21 @@ function printSymbol(name: string, symbol: SymbolInfo): { code: string; docs?: s
         case 'constructor': {
             const generics = printGenerics(symbol.generics, symbol.genericConstraints, symbol.genericDefaults)
             const resultType = symbol.generics.length ? `${name}<${symbol.generics.join(', ')}>` : name
+            const receiver: TypeNode = symbol.generics.length
+                ? { kind: 'GenericType', name, args: symbol.generics.map(named) }
+                : named(name)
             const structural = symbol.inheritedType.kind === 'ObjectType' && symbol.inheritedType.members.length === 0
-            const overloads = symbol.overloads.map(item => `constructor ${name}${generics}(${item.params.map(printParam).join(', ')}): ${structural ? printType(item.returnType) : resultType}`)
+            const overloads = symbol.overloads.map(item => `constructor ${name}${generics}(${item.params.map(printParam).join(', ')}): ${structural ? printType(instantiate(item.returnType, ['this'], [receiver])) : resultType}`)
             const methods = symbol.methods.map(method => `${name}.${method.name}${printGenerics(method.generics, method.genericConstraints, method.genericDefaults)}(${method.params.map(printParam).join(', ')}): ${printType(method.returnType)}`)
             return { code: [...overloads, ...methods].join('\n'), docs: symbol.docs }
         }
     }
 }
 
-function instantiate(type: TypeNode, generics: string[], args: TypeNode[], defaults: (TypeNode | undefined)[] = []): TypeNode {
+function instantiate(type: TypeNode, generics: string[], args: TypeNode[], defaults: (TypeNode | undefined)[] = [], receiver?: TypeNode): TypeNode {
     const map = new Map(generics.map((name, index) => [name, args[index] ?? defaults[index] ?? named(name)]))
     const replace = (node: TypeNode): TypeNode => {
+        if (node === receiver) return named('this')
         if (node.kind === 'NamedType' && map.has(node.name)) return map.get(node.name)!
         if (node.kind === 'GenericType') return { ...node, args: node.args.map(replace) }
         if (node.kind === 'UnionType' || node.kind === 'IntersectionType') return { ...node, types: node.types.map(replace) }
@@ -378,6 +387,7 @@ function resolveType(type: TypeNode, env: Env): TypeNode {
             }
             const source = resolveType(type.args[0], env)
             if (type.name === 'KeyOf') {
+                if (source.kind === 'NamedType' && !isNamedType(source, 'any')) return type
                 if (source.kind === 'ArrayType' || source.kind === 'GenericType' && (source.name === 'Array' || source.name === 'ReadonlyArray')) {
                     const names = ['length', 'indices', 'has', 'pick', 'omit', 'deepClone', 'deepFreeze', 'toDeepFreezed', ...Object.keys(arrayMethodDescriptions).filter(name => name !== 'from'), 'iterator', 'toArray', 'toString']
                     return unionOf([named('number'), ...[...new Set(names)].map(value => ({ kind: 'LiteralType', value } as TypeNode))])
@@ -434,6 +444,8 @@ function resolveType(type: TypeNode, env: Env): TypeNode {
         return env.get('Array')?.kind === 'constructor' ? { kind: 'GenericType', name: 'Array', args: [element] } : { ...type, element }
     }
     if (type.kind === 'TypeOfType') {
+        const indexed = indexedTypeQuery(type.expression)
+        if (indexed && env.get(indexed.object.name)?.kind === 'type') return resolveType(indexed, env)
         if (type.expression.kind === 'Index' && type.expression.index.kind === 'Identifier') {
             const index = env.get(type.expression.index.name)
             if (index?.kind === 'type') {
@@ -446,10 +458,14 @@ function resolveType(type: TypeNode, env: Env): TypeNode {
     if (type.kind === 'ConditionalType') {
         const check = resolveType(type.check, env)
         const target = resolveType(type.target, env)
-        if (check.kind === 'UnionType') return unionOf(check.types.map(part => isAssignableTo(target, part, env) ? resolveType(type.consequent, env) : resolveType(type.alternate, env)))
+        if (type.check.kind === 'NamedType' && check.kind === 'UnionType') return unionOf(check.types.map(part => isAssignableTo(target, part, env) ? resolveType(type.consequent, env) : resolveType(type.alternate, env)))
         return resolveType(isAssignableTo(target, check, env) ? type.consequent : type.alternate, env)
     }
-    if (type.kind === 'IndexedAccessType') return indexedAccessType(type.object, type.index, env) ?? named('any')
+    if (type.kind === 'IndexedAccessType') {
+        const indexed = indexedAccessType(type.object, type.index, env)
+        if (indexed) return indexed
+        return type.object.kind === 'NamedType' && !env.has(type.object.name) && !isNamedType(type.object, 'any') ? type : named('any')
+    }
     if (type.kind === 'ObjectType') return { ...type, members: type.members.flatMap(member => {
         // Keep surrounding type parameters symbolic in member signatures. Their
         // constraints are useful while checking a body, but replacing `T` with
@@ -457,6 +473,12 @@ function resolveType(type: TypeNode, env: Env): TypeNode {
         const signatureEnv = new Map(env)
         for (const [name, symbol] of signatureEnv) if (symbol.kind === 'type' && symbol.typeParameter) signatureEnv.delete(name)
         const indexType = member.indexType ? resolveType(member.indexType, signatureEnv) : undefined
+        // A mapped type with an unresolved key set still depends on its type parameter.
+        // Evaluating its body with an unknown key can select an arbitrary conditional branch.
+        if (member.indexType?.kind === 'GenericType' && member.indexType.name === 'KeyOf' &&
+            (indexType?.kind === 'GenericType' || isNamedType(indexType, 'any'))) {
+            return [member]
+        }
         const indexParts = indexType?.kind === 'UnionType' ? indexType.types : indexType ? [indexType] : []
         if (indexType && indexParts.length && indexParts.every(part => part.kind === 'LiteralType' && (typeof part.value === 'string' || typeof part.value === 'number'))) {
             return indexParts.map(part => {
@@ -517,7 +539,14 @@ function indexedAccessType(objectType: TypeNode, keyType: TypeNode, env: Env): T
     }
     const collect = (owner: TypeNode): boolean => {
         if (owner.kind === 'UnionType') return owner.types.every(collect)
-        if (owner.kind === 'IntersectionType') return owner.types.some(collect)
+        if (owner.kind === 'IntersectionType') {
+            const records = owner.types.filter(part => part.kind === 'GenericType' && part.name === 'Record')
+            return owner.types.filter(part => !records.includes(part)).some(collect) || records.some(collect)
+        }
+        if (isByteArrayType(owner) && keys.every(key => isAssignableTo(named('number'), key, env))) {
+            result.push(named('number'))
+            return true
+        }
         if (owner.kind === 'GenericType' && owner.name === 'Record' && owner.args.length === 2) {
             if (!keys.every(key => isAssignableTo(owner.args[0], key, env))) return false
             result.push(owner.args[1])
@@ -533,6 +562,9 @@ function indexedAccessType(objectType: TypeNode, keyType: TypeNode, env: Env): T
             return key.kind === 'LiteralType' && typeof key.value === 'string' && addMember(owner, key.value)
         })
         if (owner.kind === 'ObjectType') return keys.every(key => {
+            if (key.kind === 'NamedType' && owner.members.some(member => !member.indexType && member.name === key.name)) {
+                return addMember(owner, key.name)
+            }
             if (key.kind === 'LiteralType' && (typeof key.value === 'string' || typeof key.value === 'number')) {
                 if (addMember(owner, String(key.value))) return true
                 const signature = owner.members.find(member => member.indexType && isAssignableTo(member.indexType, key, env))
@@ -611,7 +643,65 @@ function deepReadonlyType(type: TypeNode, env: Env): TypeNode {
     return resolved
 }
 
+const dateConstructor: FunctionSymbol = {
+    kind: 'fun', generics: [],
+    params: [{ name: 'value', type: unionOf([named('string'), named('number'), named('Date')]), defaultValue: { kind: 'Literal', value: null } }],
+    returnType: named('Date')
+}
+
+const encodingType = unionOf(encodings.map(value => ({ kind: 'LiteralType', value })))
+const byteArrayType = named('Uint8Array')
+const bufferType = named('Buffer')
+const byteNumber = named('number')
+const byteList = unionOf([arrayOf(byteNumber), byteArrayType])
+const byteParam = (name: string, type: TypeNode, optional = false): Parameter =>
+    ({ name, type, ...(optional ? { defaultValue: { kind: 'Literal', value: null } } : {}) })
+const byteEncoding = byteParam('encoding', encodingType, true)
+const isByteArrayType = (type: TypeNode): boolean => isNamedType(type, 'Uint8Array') || isNamedType(type, 'Buffer')
+
+function byteConstructor(name: 'Buffer' | 'Uint8Array'): SymbolInfo {
+    const buffer = name === 'Buffer'
+    const result = buffer ? bufferType : byteArrayType
+    return {
+        kind: 'constructor', generics: [], inheritedType: result,
+        overloads: [{
+            params: buffer
+                ? [byteParam('input', unionOf([byteNumber, named('string'), byteList]), true), byteEncoding]
+                : [byteParam('input', unionOf([byteNumber, byteList, named('ArrayBuffer'), named('SharedArrayBuffer')]), true),
+                    byteParam('byteOffset', byteNumber, true), byteParam('length', byteNumber, true)],
+            returnType: result
+        }],
+        methods: buffer ? [
+            { name: 'from', generics: ['T'], params: [byteParam('obj', named('T')), byteEncoding], returnType: result },
+            { name: 'alloc', generics: [], params: [byteParam('size', byteNumber), byteParam('fill', unionOf([byteNumber, named('string'), byteArrayType]), true), byteEncoding], returnType: result },
+            { name: 'isBuffer', generics: [], params: [byteParam('value', named('any'))], returnType: named('boolean') }
+        ] : [
+            { name: 'from', generics: [], params: [byteParam('input', byteList)], returnType: result },
+            { name: 'of', generics: [], params: [{ ...byteParam('bytes', arrayOf(byteNumber)), rest: true }], returnType: result }
+        ]
+    }
+}
+
 function lookupMember(type: TypeNode, name: string, env: Env): TypeNode | FunctionSymbol | undefined {
+    if (isByteArrayType(type)) {
+        if (['length', 'byteLength', 'byteOffset'].includes(name)) return byteNumber
+        if (name === 'buffer') return named('ArrayBuffer')
+        if (name === 'at') return { kind: 'fun', params: [byteParam('index', byteNumber)], returnType: unionOf([byteNumber, named('null')]) }
+        if (name === 'slice' || name === 'subarray') return { kind: 'fun', params: [byteParam('start', byteNumber, true), byteParam('end', byteNumber, true)], returnType: type }
+        if (name === 'set') return { kind: 'fun', params: [byteParam('source', byteList), byteParam('offset', byteNumber, true)], returnType: named('null') }
+        if (name === 'toString') return { kind: 'fun', params: isNamedType(type, 'Buffer')
+            ? [byteEncoding, byteParam('start', byteNumber, true), byteParam('end', byteNumber, true)] : [], returnType: named('string') }
+    }
+    if (isNamedType(type, 'Date')) {
+        if (['toISOString', 'toString', 'toUTCString', 'toDateString', 'toTimeString'].includes(name)) {
+            return { kind: 'fun', params: [], returnType: named('string') }
+        }
+        if (name === 'toJSON') return { kind: 'fun', params: [], returnType: unionOf([named('string'), named('null')]) }
+        if (/^(?:get(?:UTC)?(?:FullYear|Month|Date|Day|Hours|Minutes|Seconds|Milliseconds)|getTime|getTimezoneOffset|valueOf)$/.test(name)) {
+            return { kind: 'fun', params: [], returnType: named('number') }
+        }
+        if (name === 'setTime') return { kind: 'fun', params: [{ name: 'value', type: named('number') }], returnType: named('number') }
+    }
     if (type.kind === 'GenericType' && type.name === 'Tuple' && type.args[0]?.kind !== 'ObjectType') return lookupMember(tupleShape(type.args), name, env)
     if (type.kind === 'NamedType' && type.name === 'Error') {
         if (name === 'type' || name === 'message') return named('string')
@@ -786,9 +876,9 @@ function lookupMember(type: TypeNode, name: string, env: Env): TypeNode | Functi
         const member = resolved.members.find(item => item.name === name && item.accessor === 'get')
             ?? resolved.members.find(item => item.name === name)
         if (member) {
-            if (member.accessor === 'get') return member.type
+            if (member.accessor === 'get') return instantiate(member.type, ['this'], [resolved])
             if (member.accessor === 'set') return member.type
-            if (member.method) return { kind: 'fun', generics: member.generics, genericConstraints: member.genericConstraints, genericDefaults: member.genericDefaults, params: member.params ?? [], returnType: member.type, body: member.body, ownerType: resolved }
+            if (member.method) return { kind: 'fun', generics: member.generics, genericConstraints: member.genericConstraints, genericDefaults: member.genericDefaults, params: member.params ?? [], returnType: instantiate(member.type, ['this'], [resolved]), body: member.body, ownerType: resolved }
             return member.type
         }
         const call = resolved.members.find(item => item.name === '' && item.method)
@@ -955,6 +1045,7 @@ function isAssignableTo(expected: TypeNode, actual: TypeNode, env: Env): boolean
     const target = resolveType(expected, env)
     const value = resolveType(actual, env)
     if (isNamedType(target, 'any') || isNamedType(value, 'any')) return true
+    if (isNamedType(target, 'Uint8Array') && isNamedType(value, 'Buffer')) return true
     if (target.kind === 'IntersectionType') return target.types.every(part => isAssignableTo(part, value, env))
     if (value.kind === 'IntersectionType') return value.types.some(part => isAssignableTo(target, part, env))
     if (target.kind === 'UnionType') {
@@ -963,6 +1054,10 @@ function isAssignableTo(expected: TypeNode, actual: TypeNode, env: Env): boolean
             : target.types.some(part => isAssignableTo(part, value, env))
     }
     if (value.kind === 'UnionType') return value.types.every(part => isAssignableTo(target, part, env))
+    if (isNamedType(target, 'object')) {
+        return isNamedType(value, 'object') || isByteArrayType(value) || value.kind === 'ObjectType' || value.kind === 'ArrayType' ||
+            value.kind === 'GenericType' && ['Array', 'ReadonlyArray', 'Tuple', 'Record'].includes(value.name)
+    }
     if (target.kind === 'LiteralType') {
         if (value.kind === 'LiteralType') return typeof target.value === typeof value.value && target.value === value.value
         if (value.kind === 'NamedType') {
@@ -976,6 +1071,12 @@ function isAssignableTo(expected: TypeNode, actual: TypeNode, env: Env): boolean
     }
     if (target.kind === 'ArrayType' && value.kind === 'ArrayType') return isAssignableTo(target.element, value.element, env)
     if (target.kind === 'ArrayType' && value.kind === 'GenericType' && value.name === 'Tuple') return value.args.every(element => isAssignableTo(target.element, element, env))
+    if (target.kind === 'GenericType' && target.name === 'Record' && target.args.length === 2 && value.kind === 'ObjectType') {
+        const [key, element] = target.args
+        return value.members.every(member =>
+            isAssignableTo(key, member.indexType ?? { kind: 'LiteralType', value: member.name }, env) &&
+            isAssignableTo(element, member.type, env))
+    }
     if (expected.kind === 'ArrayType' && value.kind === 'ObjectType') {
         const numeric = value.members.filter(member => member.indexType && isAssignableTo(member.indexType, named('number'), env)
             || member.name !== '' && Number.isFinite(Number(member.name)) && String(Number(member.name)) === member.name)
@@ -2092,7 +2193,9 @@ function inferExpression(expression: Expression, env: Env): TypeNode {
                 if (property.accessor === 'set' || property.value.kind !== 'Function' || property.value.returnType) continue
                 const index = members.findLastIndex(member => member.name === property.key)
                 if (index >= 0) {
-                    const inferred = expressionFunctionReturnType(property.value, property.value.expressionBody ? inferExpression(property.value.expressionBody, methodEnv) : inferFunctionReturnType(property.value.body, methodEnv, property.value.params))
+                    const result = property.value.expressionBody ? inferExpression(property.value.expressionBody, methodEnv) : inferFunctionReturnType(property.value.body, methodEnv, property.value.params)
+                    // Keep the receiver symbolic in its own member types to avoid a cyclic type graph.
+                    const inferred = expressionFunctionReturnType(property.value, instantiate(result, [], [], [], objectType))
                     members[index] = property.accessor === 'get'
                         ? { ...field(property.key, inferred), sealed: Boolean(property.sealed), accessor: 'get' }
                         : {
@@ -2324,7 +2427,10 @@ function inferFunctionReturnType(statements: Statement[], outer: Env, params: Pa
     const collect = (body: Statement[], env: Env): void => {
         for (const statement of body) {
             if (statement.kind === 'Return') {
-                returns.push(statement.value ? inferExpression(statement.value, env) : named('null'))
+                const result = statement.value ? inferExpression(statement.value, env) : named('null')
+                const aliases = [...env].filter(([name, symbol]) => symbol.kind === 'type' && !symbol.typeParameter &&
+                    symbol.generics.length === 0 && outer.get(name) !== symbol)
+                returns.push(aliases.length ? instantiate(result, aliases.map(([name]) => name), aliases.map(([, symbol]) => symbol.value)) : result)
             } else if (statement.kind === 'If') {
                 collect(statement.consequent, narrowedConditionEnvironment(statement.condition, env, true))
                 const falseEnv = narrowedConditionEnvironment(statement.condition, env, false)
@@ -2339,6 +2445,10 @@ function inferFunctionReturnType(statements: Statement[], outer: Env, params: Pa
                 }
             } else if (statement.kind === 'While' || statement.kind === 'ForOf') {
                 collect(statement.body, new Map(env))
+            } else if (statement.kind === 'TypeDeclaration') {
+                const indexed = statement.value.kind === 'TypeOfType' ? indexedTypeQuery(statement.value.expression) : undefined
+                const value = indexed && env.get(indexed.object.name)?.kind === 'type' ? indexed : statement.value
+                env.set(statement.name, { kind: 'type', generics: statement.generics, value })
             } else if (statement.kind === 'Variable') {
                 env.set(statement.name, { kind: 'var', mutable: statement.mutable, type: statement.type ?? (statement.initializer ? inferExpression(statement.initializer, env) : named('any')) })
             } else if (statement.kind === 'Destructure') {
@@ -2700,6 +2810,7 @@ class Analyzer {
                         ? name === 'Promise' ? promiseConstructor() : asyncTypeScriptSymbol(name) ?? asyncImportedSymbol(name)
                         : undefined
                     const itemsImport = name === 'Items' && (statement.module === 'juno:types' || statement.module === 'types')
+                    const keysImport = name === 'Keys' && (statement.module === 'juno:types' || statement.module === 'types')
                     const type = importedAlias ? resolveType(importedAlias, env) : importedSymbol?.kind === 'var' ? importedSymbol.type ?? named('any') : name === 'console' ? consoleType()
                         : name === 'Math' && statement.module === 'juno' ? mathType()
                         : name === 'types' && statement.module === 'juno' ? typeUtilitiesType()
@@ -2708,8 +2819,16 @@ class Analyzer {
                     const readEnvSymbol: SymbolInfo | undefined = statement.module === 'juno:node' && name === 'readEnv'
                         ? { kind: 'fun', generics: [], params: readEnvParams, returnType: readEnvResult, docs: 'Reads a UTF-8 .env file without modifying process.env.' }
                         : undefined
-                    const symbol: SymbolInfo = readEnvSymbol ?? asyncSymbol ?? (itemsImport
+                    const dateImport = name === 'Date' && (statement.module === 'juno:types' || statement.module === 'types') ? dateConstructor : undefined
+                    const byteImport = statement.module === 'juno'
+                        ? name === 'Buffer' || name === 'Uint8Array' ? byteConstructor(name)
+                            : name === 'Encoding' ? { kind: 'type' as const, generics: [], value: encodingType }
+                            : undefined
+                        : undefined
+                    const symbol: SymbolInfo = readEnvSymbol ?? asyncSymbol ?? dateImport ?? byteImport ?? (itemsImport
                         ? { kind: 'fun', generics: ['T'], genericConstraints: [{ kind: 'UnionType', types: [named('string'), named('number')] }], params: [], returnType: arrayOf(named('T')), docs: 'Creates an array from a union of string or number literal types.' }
+                        : keysImport
+                        ? { kind: 'fun', generics: ['T'], genericConstraints: [named('object')], params: [], returnType: arrayOf({ kind: 'GenericType', name: 'KeyOf', args: [named('T')] }), docs: 'Creates an array from the literal keys of an object type.' }
                         : importedSymbol?.kind === 'fun'
                         ? { kind: 'fun', generics: importedSymbol.generics, genericConstraints: importedSymbol.genericConstraints, genericDefaults: importedSymbol.genericDefaults, params: importedSymbol.params ?? [], returnType: importedSymbol.returnType ?? named('any'), docs: imported }
                         : importedSymbol?.kind === 'constructor' && importedSymbol.inheritedType && importedSymbol.overloads
@@ -2731,7 +2850,9 @@ class Analyzer {
             }
             case 'Export': this.statement(statement.declaration, env); return
             case 'TypeDeclaration': {
-                const symbol: SymbolInfo = { kind: 'type', generics: statement.generics, genericConstraints: statement.genericConstraints, genericDefaults: statement.genericDefaults, value: statement.value }
+                const indexed = statement.value.kind === 'TypeOfType' ? indexedTypeQuery(statement.value.expression) : undefined
+                const value = indexed && env.get(indexed.object.name)?.kind === 'type' ? indexed : statement.value
+                const symbol: SymbolInfo = { kind: 'type', generics: statement.generics, genericConstraints: statement.genericConstraints, genericDefaults: statement.genericDefaults, value }
                 this.bind(env, statement.name, symbol)
                 const genericEnv = new Map(env)
                 statement.generics.forEach((name, index) => genericEnv.set(name, {
@@ -3015,11 +3136,16 @@ class Analyzer {
                     const inferred = resolveType(type, env)
                     this.addHover(type.name, type.loc, `type ${type.name}${parameters}\n(infer) ${printType(inferred)}`, undefined, typeDescription(inferred, env))
                     if (type.name === 'KeyOf' && type.args[0]) {
-                        const source = resolveType(type.args[0], env)
-                        const objectLike = isNamedType(source, 'object') || source.kind === 'ObjectType' || source.kind === 'ArrayType' || source.kind === 'GenericType' && (source.name === 'Array' || source.name === 'ReadonlyArray')
-                        if (!objectLike) this.addDiagnostic(type.args[0].loc, `Type '${printType(type.args[0])}' does not satisfy constraint 'object'.`)
+                        if (!isAssignableTo(named('object'), type.args[0], env)) this.addDiagnostic(type.args[0].loc, `Type '${printType(type.args[0])}' does not satisfy constraint 'object'.`)
                     }
-                } else if (symbol && symbol.kind !== 'type') {
+                } else if (symbol?.kind === 'type') {
+                    const resolved = resolveType(type, env)
+                    const unresolvedMapping = resolved.kind === 'ObjectType' && resolved.members.some(member =>
+                        member.indexType?.kind === 'GenericType' && member.indexType.name === 'KeyOf')
+                    const short = `(type) ${printType(type)}`
+                    const code = unresolvedMapping ? short : `${short}\n(infer) ${printType(resolved)}`
+                    this.addHover(type.name, type.loc, code, symbol.docs, typeDescription(resolved, env))
+                } else if (symbol) {
                     const printed = printSymbol(type.name, symbol)
                     this.addHover(type.name, type.loc, printed.code, printed.docs, symbolTypeDescription(type.name, symbol, env))
                 } else {
@@ -3045,7 +3171,9 @@ class Analyzer {
                 return
             }
             case 'TypeOfType': {
-                this.walkExpression(type.expression, env)
+                const indexed = indexedTypeQuery(type.expression)
+                if (indexed && env.get(indexed.object.name)?.kind === 'type') this.walkType(indexed, env)
+                else this.walkExpression(type.expression, env)
                 const inferred = resolveType(type, env)
                 this.addHover('typeof', type.loc, `type typeof<…>\n(infer) ${printType(inferred)}`, undefined, typeDescription(inferred, env))
                 return

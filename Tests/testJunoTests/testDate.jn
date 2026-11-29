@@ -1,0 +1,14 @@
+import { outputFor } from './output.cjs'
+import { Date } from 'juno:types'
+
+const checkOutput = outputFor('testDate.jn')
+const epoch = Date(0)
+const parsed: Date = Date('2024-02-29T12:34:56.789Z')
+const copy = Date(parsed)
+copy.setTime(0)
+
+checkOutput('Date epoch:', epoch.toISOString(), epoch.getTime())
+checkOutput('Date UTC:', parsed.getUTCFullYear(), parsed.getUTCMonth(), parsed.getUTCDate())
+checkOutput('Date copy:', parsed.toISOString(), copy.toISOString())
+checkOutput('Date type:', isType<Date>(Date()), isType<Date>('2024-02-29'), isType<Date>({}))
+checkOutput('Invalid Date JSON:', Date('invalid').toJSON())

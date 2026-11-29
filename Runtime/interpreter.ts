@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
-import { Expression, Loc, MatchPattern, Parameter, Statement, TypeMember, TypeNode, parse } from '../Lexer/parser'
+import { Expression, Loc, MatchPattern, Parameter, Statement, TypeMember, TypeNode, indexedTypeQuery, parse } from '../Lexer/parser'
 import { resolveModule } from '../Modules'
 import { analyze, hostDeclarations } from '../vscode-junoscript/src/language.js'
 import { resolveImport, siblingDeclaration } from './resolve-import'
@@ -9,7 +9,7 @@ type Binding = { value: unknown; mutable: boolean; declaredType?: TypeNode }
 type TypeAlias = { value: TypeNode; generics: string[]; genericDefaults?: (TypeNode | undefined)[] }
 type Environment = { bindings: Map<string, Binding>; types: Map<string, TypeAlias>; parent?: Environment }
 type RuntimeFunction = { __junoFunction: true; params: Parameter[]; body: Statement[]; closure: Environment; thisValue?: unknown; name?: string; file?: string; loc?: Loc }
-type RuntimeConstructor = { __junoConstructor: true; typeName: string; inheritedType: TypeNode; overloads: RuntimeFunction[]; [name: string]: unknown }
+type RuntimeConstructor = { __junoConstructor: true; typeName: string; inheritedType: TypeNode; overloads: RuntimeFunction[]; generics: string[]; genericDefaults?: (TypeNode | undefined)[]; [name: string]: unknown }
 class ReturnValue { constructor(readonly value: unknown) {} }
 class BreakSignal {}
 
@@ -234,7 +234,7 @@ export class Interpreter {
                 if (!statement.overloads.length) throw new TypeError(`Constructor '${statement.name}' needs at least one anonymous function`)
                 this.registerTypeDeclarations(statement.inheritedType, env)
                 const overloads = statement.overloads.map(overload => ({ __junoFunction: true as const, params: overload.params, body: overload.body, closure: env, name: statement.name, file: this.currentFile, loc: statement.loc }))
-                const constructor: RuntimeConstructor = { __junoConstructor: true, typeName: statement.name, inheritedType: statement.inheritedType, overloads }
+                const constructor: RuntimeConstructor = { __junoConstructor: true, typeName: statement.name, inheritedType: statement.inheritedType, overloads, generics: statement.generics, genericDefaults: statement.genericDefaults }
                 for (const method of statement.methods) constructor[method.name] = { __junoFunction: true, params: method.params, body: method.body, closure: env, name: `${statement.name}.${method.name}`, file: this.currentFile, loc: method.loc } satisfies RuntimeFunction
                 this.declare(env, statement.name, constructor, false)
                 return
@@ -719,14 +719,23 @@ export class Interpreter {
                 return (object as any)[index as any] ?? null
             }
             case 'Call': {
-                if (expression.callee.kind === 'Identifier' && expression.callee.name === 'Items' && expression.typeArguments?.length) {
+                if (expression.callee.kind === 'Identifier' && expression.typeArguments?.length &&
+                    (expression.callee.name === 'Items' || expression.callee.name === 'Keys')) {
+                    const name = expression.callee.name
+                    const itemTypes: TypeNode[] = expression.typeArguments
+                    if (name === 'Keys' && (itemTypes.length !== 1 || expression.args.length !== 0)) {
+                        throw new TypeError('Keys<T>() expects one type argument and no value arguments')
+                    }
                     const values: (string | number)[] = []
                     const collect = (type: TypeNode): void => {
                         if (type.kind === 'UnionType') return type.types.forEach(collect)
                         if (type.kind === 'LiteralType' && (typeof type.value === 'string' || typeof type.value === 'number')) { values.push(type.value); return }
-                        throw new TypeError(`Items<> only accepts string or number literal types; received '${typeName(type)}'`)
+                        throw new TypeError(`${name}<> requires finite string or number literal types; received '${typeName(type)}'`)
                     }
-                    expression.typeArguments.forEach(type => collect(this.resolveAliasType(type, env)))
+                    for (const type of itemTypes) {
+                        const itemType: TypeNode = name === 'Keys' ? { kind: 'GenericType', name: 'KeyOf', args: [type] } : type
+                        collect(this.resolveAliasType(itemType, env))
+                    }
                     return values
                 }
                 if (expression.callee.kind === 'Member' && expression.callee.property === 'as' && expression.typeArguments?.length) {
@@ -790,9 +799,16 @@ export class Interpreter {
                         return args.length >= required && args.length <= maximum
                     })
                     if (!overload) throw new TypeError(`No constructor overload accepts ${args.length} argument(s)`)
-                    const value = this.callFunction(overload, args)
+                    const closure = constructor.generics.length ? this.childEnvironment(overload.closure) : overload.closure
+                    constructor.generics.forEach((name, index) => {
+                        const argument = expression.typeArguments?.[index]
+                        const fallback = constructor.genericDefaults?.[index]
+                        const value = argument ? this.resolveAliasType(argument, env) : fallback && this.resolveAliasType(fallback, closure)
+                        if (value) closure.types.set(name, { value, generics: [] })
+                    })
+                    const value = this.callFunction({ ...overload, closure }, args)
                     if (!value || typeof value !== 'object') throw new TypeError('A constructor must return an object')
-                    const result = this.applyTypeDefaults(value, constructor.inheritedType, overload.closure)
+                    const result = this.applyTypeDefaults(value, constructor.inheritedType, closure)
                     return constructor.typeName === 'Tuple' ? Object.freeze(result) : result
                 }
                 if (callee?.__junoTypeConstructor) {
@@ -1450,6 +1466,10 @@ export class Interpreter {
                 results.push(object.kind === 'ArrayType' ? object.element : object.args[0] ?? { kind: 'NamedType', name: 'any' })
                 continue
             }
+            if (part.kind === 'NamedType' && object.kind === 'ObjectType') {
+                const member = object.members.find(item => !item.indexType && item.name === part.name)
+                if (member) { results.push(member.type); continue }
+            }
             if (part.kind !== 'LiteralType' || typeof part.value !== 'string' && typeof part.value !== 'number') return null
             const member = this.findTypeMember(object, String(part.value), env)
             if (member) results.push(member.type)
@@ -1532,6 +1552,9 @@ export class Interpreter {
         if (value === null || value === undefined) return { kind: 'NamedType', name: 'null' }
         if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') return { kind: 'LiteralType', value }
         if (typeof value === 'bigint') return { kind: 'NamedType', name: 'BigInt' }
+        if (value instanceof Date) return { kind: 'NamedType', name: 'Date' }
+        if (Buffer.isBuffer(value)) return { kind: 'NamedType', name: 'Buffer' }
+        if (value instanceof Uint8Array) return { kind: 'NamedType', name: 'Uint8Array' }
         if (typeof value === 'function' || (value as any)?.__junoFunction) return { kind: 'NamedType', name: 'Function' }
         if (Array.isArray(value)) {
             const elements = value.map(item => this.inferRuntimeValueType(item))
@@ -1568,6 +1591,13 @@ export class Interpreter {
         }
         if (type.kind === 'ArrayType') return { ...type, element: this.resolveAliasType(type.element, env, resolving) }
         if (type.kind === 'TypeOfType') {
+            const indexed = indexedTypeQuery(type.expression)
+            if (indexed) {
+                for (let current: Environment | undefined = env; current; current = current.parent) {
+                    if (current.types.has(indexed.object.name)) return this.resolveAliasType(indexed, env, resolving)
+                    if (current.bindings.has(indexed.object.name)) break
+                }
+            }
             const dependsOnUnresolvedType = type.expression.kind === 'Index'
                 && type.expression.index.kind === 'Identifier'
                 && resolving.has(type.expression.index.name)
@@ -1585,17 +1615,43 @@ export class Interpreter {
                 if (source.kind === 'LiteralType' && destination.kind === 'LiteralType') return source.value === destination.value
                 if (source.kind === 'NamedType' && destination.kind === 'NamedType') return source.name === destination.name
                 if (source.kind === 'ArrayType' && destination.kind === 'ArrayType') return assignable(source.element, destination.element)
+                if (source.kind === 'ObjectType' && destination.kind === 'ObjectType') {
+                    return destination.members.every(expected => {
+                        const actual = source.members.find(member => member.name === expected.name)
+                        return actual ? (!actual.optional || expected.optional) && assignable(actual.type, expected.type) : expected.optional
+                    })
+                }
+                if (destination.kind === 'GenericType' && destination.name === 'Record' && destination.args.length === 2) {
+                    if (source.kind === 'GenericType' && source.name === 'Record' && source.args.length === 2) {
+                        return assignable(destination.args[0], source.args[0]) && assignable(source.args[1], destination.args[1])
+                    }
+                    if (source.kind === 'ObjectType') return source.members.every(member =>
+                        assignable(member.indexType ?? { kind: 'LiteralType', value: member.name }, destination.args[0]) &&
+                        assignable(member.type, destination.args[1]))
+                }
                 return false
             }
             return this.resolveAliasType(assignable(check, target) ? type.consequent : type.alternate, env, resolving)
         }
         if (type.kind === 'IndexedAccessType') return this.indexedType(type.object, type.index, env) ?? { kind: 'NamedType', name: 'any' }
-        if (type.kind === 'ObjectType') return { ...type, members: type.members.map(member => ({
-            ...member,
-            type: this.resolveAliasType(member.type, env, new Set([...resolving, ...(member.generics ?? []), ...(member.indexType ? [member.name] : [])])),
-            indexType: member.indexType ? this.resolveAliasType(member.indexType, env, resolving) : undefined,
-            params: member.params?.map(param => ({ ...param, type: param.type ? this.resolveAliasType(param.type, env, new Set([...resolving, ...(member.generics ?? [])])) : undefined }))
-        })) }
+        if (type.kind === 'ObjectType') return { ...type, members: type.members.flatMap<TypeMember>(member => {
+            const indexType = member.indexType && this.resolveAliasType(member.indexType, env, resolving)
+            const keys = indexType?.kind === 'UnionType' ? indexType.types : indexType ? [indexType] : []
+            if (indexType && keys.every(key => key.kind === 'LiteralType' && (typeof key.value === 'string' || typeof key.value === 'number'))) {
+                return keys.map(key => {
+                    const local = this.childEnvironment(env)
+                    local.types.set(member.name, { value: key, generics: [] })
+                    return { ...member, name: String((key as Extract<TypeNode, { kind: 'LiteralType' }>).value), indexType: undefined,
+                        type: this.resolveAliasType(member.type, local, resolving) }
+                })
+            }
+            return [{
+                ...member,
+                type: this.resolveAliasType(member.type, env, new Set([...resolving, ...(member.generics ?? []), ...(member.indexType ? [member.name] : [])])),
+                indexType,
+                params: member.params?.map(param => ({ ...param, type: param.type ? this.resolveAliasType(param.type, env, new Set([...resolving, ...(member.generics ?? [])])) : undefined }))
+            }]
+        }) }
         if (type.kind === 'FunctionType') return { ...type, params: type.params.map(param => this.resolveAliasType(param, env, resolving)), result: this.resolveAliasType(type.result, env, resolving) }
         return type
     }
@@ -1701,6 +1757,9 @@ export class Interpreter {
                 case 'boolean': return typeof value === 'boolean'
                 case 'BigInt': return typeof value === 'bigint'
                 case 'RegEx': return value instanceof RegExp
+                case 'Date': return value instanceof Date
+                case 'Uint8Array': return value instanceof Uint8Array
+                case 'Buffer': return Buffer.isBuffer(value)
                 case 'object': return value !== null && typeof value === 'object'
                 case 'Function': return typeof value === 'function' || Boolean((value as any)?.__junoFunction)
                 default: return false
@@ -1711,6 +1770,15 @@ export class Interpreter {
         if (type.kind === 'GenericType') {
             if ((type.name === 'Array' || type.name === 'ReadonlyArray') && type.args[0]) {
                 return Array.isArray(value) && value.every(item => this.matchesTypeNode(item, type.args[0], env, resolving))
+            }
+            if (type.name === 'Record' && type.args.length === 2) {
+                if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+                return Object.entries(value).every(([key, item]) => {
+                    const numeric = Number(key)
+                    const validKey = this.matchesTypeNode(key, type.args[0], env, resolving) ||
+                        (String(numeric) === key && this.matchesTypeNode(numeric, type.args[0], env, resolving))
+                    return validKey && this.matchesTypeNode(item, type.args[1], env, resolving)
+                })
             }
             const resolved = this.resolveAliasType(type, env)
             if (resolved !== type) return this.matchesTypeNode(value, resolved, env, resolving)
@@ -1865,6 +1933,14 @@ export class Interpreter {
                 if (name === 'iterator') return callable([], { kind: 'FunctionType', params: [], result: { kind: 'NamedType', name: 'any' } })
                 if (['at', 'charAt', 'concat', 'normalize', 'padEnd', 'padStart', 'repeat', 'replace', 'replaceAll', 'slice', 'substring', 'substr', 'toLocaleLowerCase', 'toLocaleUpperCase', 'toLowerCase', 'toUpperCase', 'trim', 'trimEnd', 'trimStart', 'valueOf'].includes(name)) return callable([], string)
             }
+            if (type.name === 'Date' && name !== 'constructor' && Object.hasOwn(Date.prototype, name)) {
+                return { type: { kind: 'NamedType', name: 'Function' }, optional: false }
+            }
+            if (type.name === 'Uint8Array' || type.name === 'Buffer') {
+                if (['length', 'byteLength', 'byteOffset'].includes(name)) return { type: { kind: 'NamedType', name: 'number' }, optional: false }
+                if (name === 'buffer') return { type: { kind: 'NamedType', name: 'ArrayBuffer' }, optional: false }
+                if (['at', 'slice', 'subarray', 'set', 'toString'].includes(name)) return { type: { kind: 'NamedType', name: 'Function' }, optional: false }
+            }
             if (type.name === 'RegEx') {
                 const string = { kind: 'NamedType', name: 'string' } as TypeNode
                 const boolean = { kind: 'NamedType', name: 'boolean' } as TypeNode
@@ -1910,8 +1986,14 @@ export class Interpreter {
             const member = type.members.find(item => !item.indexType && item.name === name && item.accessor === 'get')
                 ?? type.members.find(item => !item.indexType && item.name === name)
             if (member) return { type: member.type, optional: member.optional }
-            const indexMember = type.members.find(item => item.indexType && this.matchesTypeNode(name, item.indexType, env))
-            if (indexMember) return { type: indexMember.type, optional: indexMember.optional }
+            const numeric = Number(name)
+            const key = Number.isFinite(numeric) && String(numeric) === name ? numeric : name
+            const indexMember = type.members.find(item => item.indexType && this.matchesTypeNode(key, item.indexType, env))
+            if (indexMember) {
+                const local = this.childEnvironment(env)
+                local.types.set(indexMember.name, { value: { kind: 'LiteralType', value: key }, generics: [] })
+                return { type: this.resolveAliasType(indexMember.type, local, resolving), optional: indexMember.optional }
+            }
             const call = type.members.find(item => item.name === '' && item.method)
             if (call) {
                 const any = { kind: 'NamedType', name: 'any' } as TypeNode
@@ -2096,6 +2178,9 @@ function matchesType(value: unknown, type: unknown): boolean {
         case 'number': return typeof value === 'number'
         case 'boolean': return typeof value === 'boolean'
         case 'RegEx': return value instanceof RegExp
+        case 'Date': return value instanceof Date
+        case 'Uint8Array': return value instanceof Uint8Array
+        case 'Buffer': return Buffer.isBuffer(value)
         case 'null': return value === null
         case 'Array': return Array.isArray(value)
         case 'object': return value !== null && typeof value === 'object'

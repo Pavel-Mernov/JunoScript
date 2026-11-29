@@ -26,7 +26,10 @@ function printType(type: TypeNode, generics: Set<string>): string {
         case 'UnionType': return `(${type.types.map(part => printType(part, generics)).join(' | ')})`
         case 'IntersectionType': return `(${type.types.map(part => printType(part, generics)).join(' & ')})`
         case 'FunctionType': {
-            const parameters = type.params.map((param, index) => `${type.paramNames?.[index] ?? `arg${index}`}: ${printType(param, generics)}`)
+            const parameters = type.params.map((param, index) => {
+                const optional = type.optionalFrom !== undefined && index >= type.optionalFrom
+                return `${type.paramNames?.[index] ?? `arg${index}`}${optional ? '?' : ''}: ${printType(param, generics)}`
+            })
             if (type.rest) parameters.push(`...${type.restName ?? 'args'}: ${printType(type.rest, generics)}`)
             const genericParameters = type.genericParameters?.map(({ name, constraint, defaultType }) =>
                 `${name}${constraint ? ` extends ${printType(constraint, generics)}` : ''}${defaultType ? ` = ${printType(defaultType, generics)}` : ''}`)

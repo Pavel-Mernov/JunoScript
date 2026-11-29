@@ -1,7 +1,15 @@
-import { Object } from 'juno:types'
+import { Items, KeyOf, Keys, Object } from 'juno:types'
 import { console } from 'juno'
 
 console.log('=== Object tests ===')
+
+type ObjectShape = { name: string, 7: number, active?: boolean }
+type Choice = 'left' | 10 | 'right'
+
+console.log('Keys object type:', Keys<ObjectShape>())
+console.log('Items object keys:', Items<KeyOf<ObjectShape>>())
+console.log('Keys empty object:', Keys<{}>())
+console.log('Items literal union:', Items<Choice>())
 
 const source = Object({ name: 'Ada', age: 36, nested: { active: true } })
 console.log('keys:', source.keys())

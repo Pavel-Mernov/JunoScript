@@ -51,15 +51,44 @@ export type BodyParserOptions = {
 export type JsonParserOptions = BodyParserOptions & { strict?: boolean }
 export type TextParserOptions = BodyParserOptions & { defaultCharset?: string }
 
+export type CookieParserOptions = {
+    secret ?: string | string[]
+    decode ?: (val: string) => string
+}
+
+export type JsonOptions = {
+    reviver ?: (key: string, value: any) => any
+    strict ?: boolean? = null
+    inflate ?: boolean? = null
+    limit?: string | number? = null
+    type?: string? | string[] | ((req: IncomingMessage) => any)
+    verify ?: null | (req: IncomingMessage, res: ServerResponse, buf: Buffer, encoding: string) => null 
+}
+
+export type UrlEncodedOptions = {
+    extended ?: boolean?
+    parameterLimit ?: number?
+    inflate ?: boolean?
+    limit ?: string | number?
+    type ?: string? | string[] | ((req: IncomingMessage) => any)
+    verify ?: (req: IncomingMessage, res: ServerResponse, buf: Buffer, encoding: string) => null
+}
+
+export type MiddlewareHandler = <TBody, TQuery, TResponse>(request ?: HttpRequest<TBody, TQuery>, response ?: Response<TResponse>) => boolean?
+
 export type ServerConfiguration = {
-    json?: boolean | JsonParserOptions
-    plainText?: boolean | TextParserOptions
+    json ?: boolean | JsonParserOptions
+    cookieParser ?: boolean | CookieParserOptions
+    plainText ?: boolean | TextParserOptions
+    urlEncoded ?: boolean | UrlEncodedOptions
     # Ключ роутера — префикс Express, например '/api'.
     routers?: Record<string, Router>
     # Например, { '/users/:id': { GET: handler } }. Ключ 'GET /users/:id' тоже поддерживается.
     handlers?: Router
+    middlewares ?: MiddlewareHandler | MiddlewareHandler[]
     port ?: number
     host: string = '127.0.0.1'
+    
 }
 
 export type ListeningServer = {

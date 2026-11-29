@@ -6,6 +6,10 @@ import { resolve } from 'node:path'
 import { Lexer } from '../Lexer/lexer'
 import { Parser } from '../Lexer/parser'
 import type { Iterable } from './juno-types'
+import { BufferConstructor, Uint8ArrayConstructor, encodings } from './bytes'
+
+export { BufferConstructor as Buffer, Uint8ArrayConstructor as Uint8Array }
+export type { Encoding } from './bytes'
 
 export const console = globalThis.console
 export { types }
@@ -56,6 +60,8 @@ Object.defineProperties(JunoMath, {
 
 const juno: Record<string, any> = { 
     console,
+    Buffer: BufferConstructor,
+    Uint8Array: Uint8ArrayConstructor,
     Math: JunoMath,
     types,
     Error,
@@ -85,5 +91,8 @@ for (const [name, alias] of Object.entries(junoTypes)) juno[name] = {
     typeNode: alias.value,
     generics: alias.generics
 }
-Object.defineProperty(juno, '__junoTypes', { value: junoTypes, enumerable: false })
+Object.defineProperty(juno, '__junoTypes', {
+    value: { ...junoTypes, Encoding: { value: { kind: 'UnionType', types: encodings.map(value => ({ kind: 'LiteralType', value })) }, generics: [] } },
+    enumerable: false
+})
 export default juno

@@ -223,4 +223,17 @@ checkOutput('deep frozen copy:', frozenCopy.nested.value, frozenCopy.items.lengt
 # Negative readonly check. Uncomment to inspect diagnostics.
 # readonlyObjectCopy.name = 'Changed'
 
+import { Items, KeyOf, Keys } from 'juno:types'
+
+fun checkTypeItems() =
+    type ObjectShape = { name: string, 7: number, active?: boolean }
+    type Choice = 'left' | 10 | 'right'
+
+    checkOutput('Keys object type:', Keys<ObjectShape>())
+    checkOutput('Items object keys:', Items<KeyOf<ObjectShape>>())
+    checkOutput('Keys empty object:', Keys<{}>())
+    checkOutput('Items literal union:', Items<Choice>())
+
+checkTypeItems()
+
 checkOutput('=== Object tests complete ===')

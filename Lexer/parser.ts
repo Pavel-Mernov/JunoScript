@@ -1,7 +1,21 @@
 import { Lexer, Token, TokenType } from './lexer'
 
 export type Loc = { line: number; column: number }
-export type TypeNode = { kind: 'NamedType'; name: string; loc?: Loc } | { kind: 'LiteralType'; value: string | number | boolean; loc?: Loc } | { kind: 'GenericType'; name: string; args: TypeNode[]; loc?: Loc } | { kind: 'UnionType' | 'IntersectionType'; types: TypeNode[] } | { kind: 'ArrayType'; element: TypeNode } | { kind: 'IndexedAccessType'; object: TypeNode; index: TypeNode; loc?: Loc } | { kind: 'TypeOfType'; expression: Expression; loc?: Loc } | { kind: 'ConditionalType'; check: TypeNode; target: TypeNode; consequent: TypeNode; alternate: TypeNode; loc?: Loc } | { kind: 'ObjectType'; members: TypeMember[] } | { kind: 'FunctionType'; params: TypeNode[]; paramNames?: (string | undefined)[]; rest?: TypeNode; restName?: string; genericParameters?: GenericParameter[]; result: TypeNode }
+
+export function indexedTypeQuery(expression: Expression): (Extract<TypeNode, { kind: 'IndexedAccessType' }> & {
+    object: Extract<TypeNode, { kind: 'NamedType' }>
+}) | undefined {
+    if (expression.kind !== 'Index' || expression.object.kind !== 'Identifier' || expression.index.kind !== 'Literal') return
+    const value = expression.index.value
+    if (typeof value !== 'string' && typeof value !== 'number') return
+    return {
+        kind: 'IndexedAccessType',
+        object: { kind: 'NamedType', name: expression.object.name, loc: expression.object.loc },
+        index: { kind: 'LiteralType', value, loc: expression.index.loc },
+        loc: expression.loc
+    }
+}
+export type TypeNode = { kind: 'NamedType'; name: string; loc?: Loc } | { kind: 'LiteralType'; value: string | number | boolean; loc?: Loc } | { kind: 'GenericType'; name: string; args: TypeNode[]; loc?: Loc } | { kind: 'UnionType' | 'IntersectionType'; types: TypeNode[] } | { kind: 'ArrayType'; element: TypeNode } | { kind: 'IndexedAccessType'; object: TypeNode; index: TypeNode; loc?: Loc } | { kind: 'TypeOfType'; expression: Expression; loc?: Loc } | { kind: 'ConditionalType'; check: TypeNode; target: TypeNode; consequent: TypeNode; alternate: TypeNode; loc?: Loc } | { kind: 'ObjectType'; members: TypeMember[] } | { kind: 'FunctionType'; params: TypeNode[]; paramNames?: (string | undefined)[]; optionalFrom?: number; rest?: TypeNode; restName?: string; genericParameters?: GenericParameter[]; result: TypeNode }
 type GenericParameter = { name: string; loc: Loc; constraint?: TypeNode; defaultType?: TypeNode }
 export type TypeMember = { name: string; loc?: Loc; type: TypeNode; optional: boolean; readonly: boolean; sealed?: boolean; constant: boolean; defaultValue?: Expression; method?: boolean; accessor?: 'get' | 'set'; indexType?: TypeNode; generics?: string[]; genericLocs?: Loc[]; genericConstraints?: (TypeNode | undefined)[]; genericDefaults?: (TypeNode | undefined)[]; params?: Parameter[]; body?: Statement[] }
 export type Parameter = { name: string; loc?: Loc; type?: TypeNode; defaultValue?: Expression; rest?: boolean }
@@ -340,7 +354,11 @@ export class Parser {
             const rest = ellipsis || this.is('Dot') && this.tokens[this.pos + 1]?.type === 'Dot' && this.tokens[this.pos + 2]?.type === 'Dot'
             if (rest) this.pos += ellipsis ? 1 : 3
             if (restSeen) this.fail('A rest parameter must be the last parameter')
-            const { name, loc } = this.identifier(), type = this.match('Colon') ? this.type() : undefined, defaultValue = this.match('Equal') ? this.expression() : undefined
+            const { name, loc } = this.identifier()
+            const optional = this.match('Question')
+            if (optional) this.take('Colon', "Expected ':' after optional parameter name")
+            const type = optional || this.match('Colon') ? this.type() : undefined
+            const defaultValue = this.match('Equal') ? this.expression() : optional ? { kind: 'Literal' as const, value: null } : undefined
             if (rest && defaultValue !== undefined) this.fail('A rest parameter cannot have a default value')
             if (rest && !type) this.fail('A rest parameter must have an array type')
             if (rest && type && type.kind !== 'NamedType' && type.kind !== 'ArrayType' && !(type.kind === 'GenericType' && (type.name === 'Array' || type.name === 'ReadonlyArray'))) this.fail('A rest parameter must have an array type or an array-constrained generic type')
@@ -398,9 +416,11 @@ export class Parser {
         if (this.match('Identifier', 'is')) {
             const token = this.tokens[this.pos - 1]
             const target = this.type(true)
-            if (left.kind !== 'NamedType' || target.kind !== 'NamedType') this.fail("'is' type operands must be type names")
             if (this.match('Question')) {
                 const consequent = this.type()
+                let colon = this.pos
+                while (this.tokens[colon]?.type === 'Newline' || this.tokens[colon]?.type === 'Indent') colon++
+                if (this.tokens[colon]?.type === 'Colon') this.pos = colon
                 this.take('Colon', "Expected ':' in conditional type")
                 return { kind: 'ConditionalType', check: left, target, consequent, alternate: this.type(), loc: this.loc(token) }
             }
@@ -491,35 +511,56 @@ export class Parser {
                 members.push({ name, loc, optional, readonly, sealed, constant, type: accessorType, defaultValue, method, accessor, generics: genericParameters.map(item => item.name), genericLocs: genericParameters.map(item => item.loc), genericConstraints: genericParameters.map(item => item.constraint), genericDefaults: genericParameters.map(item => item.defaultType), params, body }); this.objectSeparators()
             }
             this.take('RightBrace'); result = { kind: 'ObjectType', members }
-        } else if (this.is('Keyword', 'fun') || this.is('LeftParen')) {
+        } else if (this.is('Keyword', 'fun') || this.is('LeftParen') || this.is('Less')) {
             const explicitFunction = this.match('Keyword', 'fun')
-            const genericParameters = explicitFunction && this.match('Less') ? this.genericParameters() : undefined
+            const genericParameters = this.match('Less') ? this.genericParameters() : undefined
             this.take('LeftParen', "Expected '(' in function type")
+            const contentStart = this.pos
             const args: TypeNode[] = []
             const paramNames: (string | undefined)[] = []
+            const optionalParams: boolean[] = []
+            let lastRequired = -1
             let rest: TypeNode | undefined
             let restName: string | undefined
             if (!this.is('RightParen')) do {
                 if (rest) this.fail('A rest parameter must be the last parameter')
                 const variadic = this.match('Ellipsis')
                 let name: string | undefined
-                if (this.is('Identifier') && this.tokens[this.pos + 1]?.type === 'Colon') {
+                let optional = false
+                if (this.is('Identifier') && (this.tokens[this.pos + 1]?.type === 'Colon' ||
+                    this.tokens[this.pos + 1]?.type === 'Question' && this.tokens[this.pos + 2]?.type === 'Colon')) {
                     name = this.identifier().name
+                    optional = this.match('Question')
                     this.take('Colon')
                 }
                 const argument = this.type()
                 if (variadic) {
+                    if (optional) this.fail('A rest parameter cannot be optional')
                     rest = argument
                     restName = name
                 } else {
+                    if (!optional) lastRequired = args.length
                     args.push(argument)
+                    optionalParams.push(optional)
                     paramNames.push(name)
                 }
             } while (this.match('Comma'))
+            let openIndents = 0
+            for (let index = contentStart; index < this.pos; index++) {
+                if (this.tokens[index].type === 'Indent') openIndents++
+                if (this.tokens[index].type === 'Dedent') openIndents--
+            }
+            while (this.match('Newline') || openIndents > 0 && this.match('Dedent')) {
+                if (this.tokens[this.pos - 1].type === 'Dedent') openIndents--
+            }
             this.take('RightParen')
             if (this.match('Arrow') || this.match('FatArrow')) {
-                result = { kind: 'FunctionType', params: args, paramNames, rest, restName, genericParameters, result: this.type() }
-            } else if (!explicitFunction && !rest && args.length === 1) result = args[0]
+                const params = args.map((arg, index): TypeNode => optionalParams[index] && index < lastRequired
+                    ? { kind: 'UnionType', types: [arg, { kind: 'NamedType', name: 'undefined' }] }
+                    : arg)
+                const optionalFrom = lastRequired + 1 < args.length ? lastRequired + 1 : undefined
+                result = { kind: 'FunctionType', params, paramNames, optionalFrom, rest, restName, genericParameters, result: this.type() }
+            } else if (!explicitFunction && !genericParameters && !rest && args.length === 1) result = args[0]
             else this.fail('Expected function return type after -> or =>')
         } else if (this.match('LeftBracket')) {
             const elements: TypeNode[] = []
