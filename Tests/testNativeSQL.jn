@@ -1,0 +1,10 @@
+import { SQL } from '../JunoSQL/SQLite/sql.jn'
+import { console } from 'juno:node'
+
+type User = { name: string }
+
+SQL.query('CREATE TABLE users (name TEXT)')
+SQL.query('INSERT INTO users (name) VALUES (?)', ["O'Reilly"])
+const users = SQL.query<User>('SELECT name FROM users WHERE name = ?', ["O'Reilly"])
+console.log(users[0].name)
+SQL.close()

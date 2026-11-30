@@ -1,0 +1,21 @@
+import { openSQLDatabase, querySQLDatabase, closeSQLDatabase, queryMemoryDatabase, closeMemoryDatabase } from './sqlite-native.ts'
+
+export type SQLParams = (string | number | BigInt | boolean | Date | null)[]
+
+fun connect(databasePath: string) =
+    const database = openSQLDatabase(databasePath)
+    return {
+        fun query<TRow = Record<string, any>>(queryText: string, queryParams?: SQLParams): TRow[] =
+            return querySQLDatabase(database, queryText, queryParams)
+        fun close(): null =
+            return closeSQLDatabase(database)
+    }
+
+export const SQL = {
+    fun query<TRow = Record<string, any>>(queryText: string, queryParams?: SQLParams): TRow[] =
+        return queryMemoryDatabase(queryText, queryParams)
+    fun open(databasePath: string) =
+        return connect(databasePath)
+    fun close(): null =
+        return closeMemoryDatabase()
+}

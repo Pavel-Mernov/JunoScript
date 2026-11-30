@@ -14,7 +14,8 @@ const npm = (args, cwd) => execFileSync(process.execPath, [process.env.npm_execp
 async function checkPackages() {
     const archives = JSON.parse(npm(['pack', '--workspaces', '--json', '--pack-destination', temp], root))
     assert.deepEqual(archives.map(archive => archive.name).sort(), [
-        '@junoscript/juno', '@junoscript/juno-express', '@junoscript/juno-node'
+        '@junoscript/juno', '@junoscript/juno-express', '@junoscript/juno-mysql',
+        '@junoscript/juno-node', '@junoscript/juno-postgres', '@junoscript/juno-sqlite'
     ])
     const project = join(temp, 'project')
     const routes = join(project, 'src')
@@ -52,6 +53,28 @@ async function checkPackages() {
     const { app, env } = require(output)
     assert.equal(env.MESSAGE, 'installed packages work')
 
+    const sqlFile = join(routes, 'sql.jn')
+    writeFileSync(sqlFile, [
+        "import { SQL } from '@junoscript/juno-sqlite'",
+        "import { SQLiteTable } from '@junoscript/juno-sqlite/orm'",
+        "export const rows = SQL.query<{ value: string }>('SELECT ? AS value', [\"O'Reilly\"])",
+        'SQL.close()'
+    ].join('\n'))
+    const sqlOutput = join(routes, 'sql.js')
+    run(['--build', sqlFile, '-o', sqlOutput])
+    assert.deepEqual(require(sqlOutput).rows, [{ value: "O'Reilly" }])
+    for (const [driver, table] of [['mysql', 'MySQLTable'], ['postgres', 'PostgreSQLTable']]) {
+        const source = join(routes, `${driver}.jn`)
+        const output = join(routes, `${driver}.js`)
+        writeFileSync(source, [
+            `import { SQL } from '@junoscript/juno-${driver}'`,
+            `import { ${table} } from '@junoscript/juno-${driver}/orm'`,
+            'export const api = SQL'
+        ].join('\n'))
+        run(['--build', source, '-o', output])
+        assert.equal(typeof require(output).api.open, 'function')
+    }
+
     const server = app.listen(0)
     try {
         await once(server, 'listening')
@@ -71,7 +94,7 @@ async function checkPackages() {
     }
 }
 
-checkPackages().then(() => console.log('All three npm tarballs installed and verified.'), error => {
+checkPackages().then(() => console.log('All six npm tarballs installed and verified.'), error => {
     console.error(error)
     process.exitCode = 1
 }).finally(() => rmSync(temp, { recursive: true, force: true }))

@@ -1,0 +1,28 @@
+{
+  "name": "@junoscript/juno-mysql",
+  "version": "0.1.0",
+  "description": "MySQL query and table API for JunoScript",
+  "main": "./dist/MySQL/sql.jn",
+  "exports": {
+    ".": "./dist/MySQL/sql.jn",
+    "./orm": "./dist/MySQL/MySQLTableORM.jn"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "prepack": "node ../../scripts/stage-npm.cjs juno-mysql"
+  },
+  "peerDependencies": {
+    "@junoscript/juno": "^0.1.2"
+  },
+  "dependencies": {
+    "mysql2": "^3.26.0"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "@junoscript/juno-sqlite",
+  "version": "0.1.0",
+  "description": "SQLite query and table API for JunoScript",
+  "main": "./dist/SQLite/sql.jn",
+  "exports": {
+    ".": "./dist/SQLite/sql.jn",
+    "./orm": "./dist/SQLite/SQLiteTableORM.jn"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "prepack": "node ../../scripts/stage-npm.cjs juno-sqlite"
+  },
+  "peerDependencies": {
+    "@junoscript/juno": "^0.1.2"
+  }
+}

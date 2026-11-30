@@ -1,6 +1,7 @@
 // @ts-nocheck -- this analyzer is bundled by esbuild for the VS Code extension.
 import { Expression, Loc, MatchPattern, Parameter, Statement, TypeMember, TypeNode, indexedTypeQuery, parse } from '../../Lexer/parser'
 import { resolveImport, siblingDeclaration } from '../../Runtime/resolve-import'
+import ts from 'typescript'
 import { encodings } from '../../Modules/bytes'
 
 export type HoverInfo = {
@@ -254,7 +255,7 @@ export function printType(type: TypeNode): string {
         }
         case 'ObjectType': {
             const members = type.members.map(member => {
-                if (member.indexType) return `[${member.name}: ${printType(member.indexType)}]: ${printType(member.type)}`
+                if (member.indexType) return `[${member.name}: ${printType(member.indexType)}]${member.optional ? '?' : ''}: ${printType(member.type)}`
                 if (member.name === '' && member.method) return `fun (${(member.params ?? []).map(printParam).join(', ')}): ${printType(member.type)}`
                 const prefix = `${member.readonly ? 'readonly ' : ''}${member.sealed ? 'sealed ' : ''}${member.constant ? 'const ' : ''}${member.name}${member.optional ? '?' : ''}`
                 if (member.accessor === 'get') return `${member.sealed ? 'sealed ' : ''}get ${member.name}(): ${printType(member.type)}`
@@ -1143,6 +1144,115 @@ function hostType(source: string | undefined): TypeNode {
     } catch { return named('any') }
 }
 
+const hostInferenceCache = new Map<string, { files: [string, number | undefined][]; declarations: Map<string, ImportedSymbol> }>()
+
+function inferredHostDeclarations(file: string): Map<string, ImportedSymbol> {
+    const cached = hostInferenceCache.get(file)
+    if (cached?.files.every(([path, time]) => ts.sys.getModifiedTime?.(path)?.getTime() === time)) return cached.declarations
+
+    const program = ts.createProgram([file], {
+        allowJs: true, noEmit: true, strictNullChecks: true,
+        target: ts.ScriptTarget.ES2022, module: ts.ModuleKind.Node16, types: []
+    })
+    const checker = program.getTypeChecker()
+    const source = program.getSourceFile(file)
+    const declarations = new Map<string, ImportedSymbol>()
+    if (!source) return declarations
+    const moduleSymbol = checker.getSymbolAtLocation(source)
+    if (!moduleSymbol) return declarations
+
+    const signatureParts = (signature: ts.Signature, depth: number) => ({
+        params: signature.parameters.map(parameter => {
+            const declaration = parameter.valueDeclaration
+            const isParameter = declaration && ts.isParameter(declaration)
+            return {
+                name: parameter.name,
+                type: convert(checker.getTypeOfSymbolAtLocation(parameter, declaration ?? source), depth),
+                rest: Boolean(isParameter && declaration.dotDotDotToken),
+                ...(parameter.flags & ts.SymbolFlags.Optional || isParameter && (declaration.initializer || declaration.questionToken)
+                    ? { defaultValue: { kind: 'Literal', value: null } } : {})
+            }
+        }),
+        returnType: convert(checker.getReturnTypeOfSignature(signature), depth)
+    })
+
+    function convert(type: ts.Type, depth: number, preserveAlias = true): TypeNode {
+        const flags = type.flags
+        const typedef = type.aliasSymbol?.declarations?.find(ts.isJSDocTypedefTag)
+        if (depth > 0 && preserveAlias && typedef?.typeExpression && ts.isJSDocTypeLiteral(typedef.typeExpression)) {
+            const name = type.aliasSymbol.name
+            const args = type.aliasTypeArguments?.map(argument => convert(argument, depth - 1))
+            return args?.length ? { kind: 'GenericType', name, args } : named(name)
+        }
+        if (flags & ts.TypeFlags.StringLike) return named('string')
+        if (flags & ts.TypeFlags.NumberLike) return named('number')
+        if (flags & ts.TypeFlags.BooleanLike) return named('boolean')
+        if (flags & ts.TypeFlags.BigIntLike) return named('BigInt')
+        if (flags & (ts.TypeFlags.Null | ts.TypeFlags.Undefined | ts.TypeFlags.Void)) return named('null')
+        if (flags & ts.TypeFlags.TypeParameter) return named(type.symbol.name)
+        if (flags & ts.TypeFlags.Unknown) return named('unknown')
+        if (flags & ts.TypeFlags.Never) return named('never')
+        if (depth <= 0) return named('any')
+        if (type.isUnion()) return unionOf(type.types.map(part => convert(part, depth - 1)))
+        if (checker.isTupleType(type)) return { kind: 'GenericType', name: 'Tuple', args: checker.getTypeArguments(type).map(part => convert(part, depth - 1)) }
+        if (checker.isArrayType(type)) return arrayOf(convert(checker.getTypeArguments(type)[0], depth - 1))
+        if (type.symbol?.name === 'Promise') return promiseOf(convert(checker.getTypeArguments(type)[0], depth - 1))
+        if (type.symbol?.name === 'Date') return named('Date')
+        const signature = type.getCallSignatures()[0]
+        if (signature) {
+            const { params, returnType } = signatureParts(signature, depth - 1)
+            return { kind: 'FunctionType', params: params.map(parameterType), result: returnType }
+        }
+        if (!(flags & ts.TypeFlags.Object)) return named('any')
+        const properties = checker.getPropertiesOfType(type)
+        if (properties.length > 40) return named('any')
+        const members = properties.map(property => ({
+            ...field(property.name, convert(checker.getTypeOfSymbolAtLocation(property, property.valueDeclaration ?? source), depth - 1)),
+            optional: Boolean(property.flags & ts.SymbolFlags.Optional)
+        }))
+        for (const index of checker.getIndexInfosOfType(type)) {
+            members.push({ ...field('key', convert(index.type, depth - 1)), indexType: convert(index.keyType, depth - 1) })
+        }
+        return { kind: 'ObjectType', members }
+    }
+
+    const commonJs = moduleSymbol.exports?.get(ts.InternalSymbolName.ExportEquals)
+    const exports = new Map(checker.getExportsOfModule(moduleSymbol).map(entry => [entry.name, entry]))
+    if (commonJs) {
+        const value = commonJs.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(commonJs) : commonJs
+        const type = checker.getTypeOfSymbolAtLocation(value, value.valueDeclaration ?? source)
+        for (const property of checker.getPropertiesOfType(type)) exports.set(property.name, property)
+    }
+    for (const entry of exports.values()) {
+        const symbol = entry.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(entry) : entry
+        if (symbol.declarations?.some(ts.isJSDocTypedefTag)) {
+            const type = checker.getDeclaredTypeOfSymbol(symbol)
+            const generics = type.aliasTypeArguments?.map(parameter => parameter.symbol.name) ?? []
+            declarations.set(entry.name, { kind: 'type', generics, value: convert(type, 5, false) })
+            continue
+        }
+        const type = checker.getTypeOfSymbolAtLocation(symbol, symbol.valueDeclaration ?? source)
+        const signature = type.getCallSignatures()[0]
+        declarations.set(entry.name, signature
+            ? { kind: 'fun', generics: signature.typeParameters?.map(parameter => parameter.symbol.name), ...signatureParts(signature, 5) }
+            : { kind: 'var', type: convert(type, 5) })
+    }
+    if (hostInferenceCache.size >= 32) hostInferenceCache.delete(hostInferenceCache.keys().next().value)
+    hostInferenceCache.set(file, {
+        files: program.getSourceFiles().map(source => [source.fileName, ts.sys.getModifiedTime?.(source.fileName)?.getTime()]),
+        declarations
+    })
+    return declarations
+}
+
+function hostFileDeclarations(file: string, source: string): Map<string, ImportedSymbol> {
+    const declarations = hostDeclarations(source)
+    if (/\.(?:js|cjs|mjs)$/i.test(file)) {
+        for (const [name, symbol] of inferredHostDeclarations(file)) declarations.set(name, symbol)
+    }
+    return declarations
+}
+
 export function hostDeclarations(source: string): Map<string, ImportedSymbol> {
     const result = new Map<string, ImportedSymbol>()
     const localTypes = new Map<string, TypeNode>()
@@ -1602,7 +1712,7 @@ function importedDeclarations(statements: Statement[], filePath?: string, seen =
         seen.add(importedFile)
         try {
             if (!/\.jn$/i.test(importedFile)) {
-                const declarations = hostDeclarations(fs.readFileSync(importedFile, 'utf8'))
+                const declarations = hostFileDeclarations(importedFile, fs.readFileSync(importedFile, 'utf8'))
                 const tsDeclaration = siblingDeclaration(importedFile)
                 if (tsDeclaration) {
                     for (const [name, symbol] of hostDeclarations(fs.readFileSync(tsDeclaration, 'utf8'))) declarations.set(name, symbol)
@@ -1812,7 +1922,17 @@ function inferGenericArguments(generics: string[], params: Parameter[], args: Ex
         }
         if (pattern.kind === 'ObjectType') {
             const resolved = resolveType(actual, env)
-            if (resolved.kind === 'ObjectType') for (const member of pattern.members) collect(member.type, resolved.members.find(item => item.name === member.name)?.type ?? named('any'))
+            if (resolved.kind !== 'ObjectType') return
+            for (const member of pattern.members) {
+                if (!member.indexType) {
+                    collect(member.type, resolved.members.find(item => item.name === member.name)?.type ?? named('any'))
+                    continue
+                }
+                for (const item of resolved.members) {
+                    const key = item.indexType ?? { kind: 'LiteralType', value: item.name }
+                    if (!item.method && isAssignableTo(member.indexType, key, env)) collect(member.type, item.type)
+                }
+            }
         }
     }
     params.forEach((param, index) => {
@@ -2596,7 +2716,7 @@ function compactType(type: TypeNode, depth = 0): string {
                 const modifier = `${member.readonly ? 'readonly ' : ''}${member.sealed ? 'sealed ' : ''}${member.constant ? 'const ' : ''}`
                 const optional = member.optional ? '?' : ''
                 const params = (member.params ?? []).map(param => `${param.rest ? '...' : ''}${param.name}${param.defaultValue !== undefined ? '?' : ''}: ${compactType(parameterType(param), depth + 1)}`).join(', ')
-                if (member.indexType) return `${childIndent}[${member.name}: ${compactType(member.indexType, depth + 1)}]: ${compactType(member.type, depth + 1)};`
+                if (member.indexType) return `${childIndent}[${member.name}: ${compactType(member.indexType, depth + 1)}]${member.optional ? '?' : ''}: ${compactType(member.type, depth + 1)};`
                 if (member.accessor === 'get') return `${childIndent}${member.sealed ? 'sealed ' : ''}get ${member.name}(): ${compactType(member.type, depth + 1)};`
                 if (member.accessor === 'set') return `${childIndent}${member.sealed ? 'sealed ' : ''}set ${member.name}(${params}): void;`
                 if (member.method) return `${childIndent}${modifier}${member.name}${optional}(${params}): ${compactType(member.type, depth + 1)};`
@@ -3913,7 +4033,7 @@ export function exportsForFile(filePath: string): { name: string; detail: string
         const source = fs.readFileSync(filePath, 'utf8')
         const declarations = /\.jn$/i.test(filePath)
             ? importedDeclarations(parse(source, { validate: false, filePath }), filePath)
-            : hostDeclarations(source)
+            : hostFileDeclarations(filePath, source)
         return [...declarations].map(([name, symbol]) => ({
             name,
             detail: printSymbol(name, symbol as SymbolInfo).code

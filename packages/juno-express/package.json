@@ -1,6 +1,6 @@
 {
   "name": "@junoscript/juno-express",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Express 5 server API for JunoScript",
   "main": "./dist/expressServer.jn",
   "exports": "./dist/expressServer.jn",

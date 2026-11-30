@@ -27,3 +27,18 @@ assert.equal(inferredInstance.code, 'const sampleAccumulator: NativeAccumulator'
 assert.doesNotMatch(inferredInstance.code, /\bany\b/)
 
 console.log('class import inference passed')
+
+const hostFile = path.join(__dirname, 'inferredHost.jn')
+const js = analyze("import { describe } from './inferredHost.js'\nconst info = describe()", hostFile)
+assert.deepEqual(js.diagnostics, [])
+assert.ok(js.hovers.some(item => /^const info:.*count: number.*ready: boolean/.test(item.code)))
+
+const expressFile = path.resolve(__dirname, '../../JunoExpress/expressServer.jn')
+const cjs = analyze("import { entries } from './express-native.cjs'\nconst pairs = entries({ count: 1 })", expressFile)
+assert.deepEqual(cjs.diagnostics, [])
+assert.ok(cjs.hovers.some(item => item.code === 'const pairs: Tuple<string, number>[]'))
+
+const express = analyze(readFileSync(expressFile, 'utf8'), expressFile)
+assert.deepEqual(express.diagnostics, [])
+assert.ok(express.hovers.some(item => item.code === 'fun createApp(): Express'))
+assert.ok(express.hovers.some(item => item.code === 'const app: Express'))

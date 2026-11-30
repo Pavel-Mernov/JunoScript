@@ -459,9 +459,10 @@ export class Parser {
                     this.take('Colon', "Expected ':' after index parameter")
                     const indexType = this.type()
                     this.take('RightBracket', "Expected ']' after index parameter type")
+                    const optional = this.match('Question')
                     this.take('Colon', "Expected ':' before indexed value type")
                     const valueType = this.type()
-                    members.push({ name: key.name, loc: key.loc, type: valueType, indexType, optional: false, readonly: false, constant: false })
+                    members.push({ name: key.name, loc: key.loc, type: valueType, indexType, optional, readonly: false, constant: false })
                     this.objectSeparators()
                     continue
                 }

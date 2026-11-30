@@ -1,0 +1,54 @@
+import { Promise } from 'juno:async'
+import { openMySQL } from './mysql-native.ts'
+import { queryServerDatabase, closeServerDatabase } from '../server-table.ts'
+
+export type JsonValue = null | boolean | number | string | any[] | Record<string, any>
+export type SQLScalar = null | boolean | number | BigInt | string | Date | Buffer
+export type SQLParams = (SQLScalar | JsonValue)[]
+
+export type TLSOptions = {
+    ca?: string | string[]
+    cert?: string
+    key?: string
+    rejectUnauthorized?: boolean
+}
+
+export type ConnectionOptions = {
+    host?: string
+    user?: string
+    password?: string
+    database?: string
+    port?: number
+    connectTimeout?: number
+    timezone?: string
+    dateStrings?: boolean | string[]
+    supportBigNumbers?: boolean
+    bigNumberStrings?: boolean
+    decimalNumbers?: boolean
+    ssl?: string | TLSOptions
+}
+
+export type QueryResult<TRow> = {
+    rows: TRow[]
+    rowCount: number?
+    insertId: number | string | BigInt | null
+    command: string?
+}
+
+export type SQLDatabase = {
+    connection: any
+    fun query<TRow = Record<string, any>>(queryText: string, queryParams?: SQLParams): Promise<QueryResult<TRow>>
+    close(): Promise<null>
+}
+
+export const SQL = {
+    fun open(options: string | ConnectionOptions): Promise<SQLDatabase> =
+        const connection = await openMySQL(options)
+        return {
+            connection: connection
+            fun query<TRow = Record<string, any>>(queryText: string, queryParams?: SQLParams): Promise<QueryResult<TRow>> =
+                return queryServerDatabase(connection, queryText, queryParams)
+            fun close(): Promise<null> =
+                return closeServerDatabase(connection)
+        }
+}

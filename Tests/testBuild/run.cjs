@@ -31,7 +31,10 @@ try {
     build('imports.jn', 'imports.js')
     build('runtimeTypes.jn', 'runtimeTypes.js')
     build('classInterop.jn', 'classInterop.js')
-    build('testBuild.jn', 'basic.ts', 'ts')
+    run(process.execPath, [
+        cli, '--build', '--ts', path.join(__dirname, 'testBuild.jn'),
+        '-o', path.join(generated, 'basic.ts')
+    ])
 
     run(process.execPath, [path.join(__dirname, 'consumeBuilt.cjs')])
     run('tsc', ['-p', path.join(__dirname, 'tsconfig.json')], process.platform === 'win32')

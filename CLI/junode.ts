@@ -4,24 +4,42 @@ import { buildJunoFile } from './build-juno.js'
 
 const args = process.argv.slice(2)
 const build = args[0] === '--build'
-const file = args[build ? 1 : 0]
-if (!file || file === '--help' || file === '-h') {
-    console.log('Usage:\n  junode <file.jn> [args...]\n  junode --build <file.jn> [--out <file.js|file.ts>] [--target js|ts]')
-    process.exit(file ? 0 : 2)
+const [command, firstBuildArgument] = args
+const help = build ? firstBuildArgument : command
+const usage = 'Usage:\n  junode <file.jn> [args...]\n  junode --build [--ts] <filename> [-o <outputfilename>]'
+if (!help || help === '--help' || help === '-h') {
+    console.log(usage)
+    process.exit(help ? 0 : 2)
 }
 
 try {
     if (build) {
-        const outIndex = args.indexOf('--out')
-        const targetIndex = args.indexOf('--target')
-        const target = targetIndex >= 0 ? args[targetIndex + 1] : undefined
-        if (target !== undefined && target !== 'js' && target !== 'ts') throw new Error("--target must be 'js' or 'ts'")
-        const output = buildJunoFile(file, {
-            outFile: outIndex >= 0 ? args[outIndex + 1] : undefined,
-            target: target as 'js' | 'ts' | undefined
-        })
+        let file: string | undefined
+        let outFile: string | undefined
+        let target: 'js' | 'ts' | undefined
+        for (let index = 1; index < args.length; index++) {
+            const arg = args[index]
+            if (arg === '--ts' || arg === '--target') {
+                const format = arg === '--ts' ? 'ts' : args[++index]
+                if (format !== 'js' && format !== 'ts') throw new Error("--target must be 'js' or 'ts'")
+                if (target && target !== format) throw new Error('Conflicting build targets')
+                target = format
+            } else if (arg === '-o' || arg === '--out') {
+                const path = args[++index]
+                if (!path || path.startsWith('-')) throw new Error(`${arg} requires an output filename`)
+                if (outFile !== undefined) throw new Error('Specify only one output filename')
+                outFile = path
+            } else if (arg.startsWith('-')) {
+                throw new Error(`Unknown build option: ${arg}`)
+            } else {
+                if (file) throw new Error('Specify only one input filename')
+                file = arg
+            }
+        }
+        if (!file) throw new Error('Missing input filename')
+        const output = buildJunoFile(file, { outFile, target })
         console.log(output)
-    } else runFile(file)
+    } else runFile(command)
 } catch (error) {
     console.error(error instanceof Error ? error.stack ?? error.message : error)
     process.exitCode = 1

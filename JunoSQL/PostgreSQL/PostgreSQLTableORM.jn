@@ -1,0 +1,53 @@
+import { Promise } from 'juno:async'
+import { SQLDatabase, QueryResult } from './sql.jn'
+import { openServerTable, createServerTable, dropServerTable, insertServerRows, selectServerRows, updateServerRows, deleteServerRows } from '../server-table.ts'
+
+export type Column = {
+    type: string
+    nullable?: boolean
+    primaryKey?: boolean
+}
+
+export type Schema<T> = {
+    [key: KeyOf<T>]: Column
+}
+
+export type Comparison<T> = {
+    '='?: T | null
+    '!='?: T | null
+    '<'?: T
+    '<='?: T
+    '>'?: T
+    '>='?: T
+    'in'?: T[]
+    'notIn'?: T[]
+    isNull?: boolean
+}
+
+export type TextComparison<T> = Comparison<T> & {
+    'like'?: string
+    'ilike'?: string
+}
+
+export type WhereOptions<T> = {
+    [key: KeyOf<T>]?: T[key] is (string | null) ? TextComparison<T[key]> : Comparison<T[key]>
+}
+
+export constructor PostgreSQLTable<T is Record<string, any>> {
+    fun (database: SQLDatabase, name: string, schema: Schema<T>, namespace?: string) =
+        const table = openServerTable(database.connection, name, schema, namespace)
+        return {
+            fun createTable(): Promise<QueryResult<T>> =
+                return createServerTable(table)
+            fun dropTable(): Promise<QueryResult<T>> =
+                return dropServerTable(table)
+            fun insert(rows: Partial<T> | Partial<T>[]): Promise<QueryResult<T>> =
+                return insertServerRows(table, rows)
+            fun select(options?: { where?: WhereOptions<T>, fields?: '*' | KeyOf<T> | KeyOf<T>[] }): Promise<Partial<T>[]> =
+                return selectServerRows(table, options)
+            fun update(options: { where: '*' | WhereOptions<T>, newObject: Partial<T> }): Promise<QueryResult<T>> =
+                return updateServerRows(table, options)
+            fun delete(options: { where: '*' | WhereOptions<T> }): Promise<QueryResult<T>> =
+                return deleteServerRows(table, options)
+        }
+}

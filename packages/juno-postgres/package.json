@@ -1,0 +1,28 @@
+{
+  "name": "@junoscript/juno-postgres",
+  "version": "0.1.0",
+  "description": "PostgreSQL query and table API for JunoScript",
+  "main": "./dist/PostgreSQL/sql.jn",
+  "exports": {
+    ".": "./dist/PostgreSQL/sql.jn",
+    "./orm": "./dist/PostgreSQL/PostgreSQLTableORM.jn"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "prepack": "node ../../scripts/stage-npm.cjs juno-postgres"
+  },
+  "peerDependencies": {
+    "@junoscript/juno": "^0.1.2"
+  },
+  "dependencies": {
+    "pg": "^8.23.1"
+  }
+}

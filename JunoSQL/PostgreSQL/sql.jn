@@ -1,0 +1,53 @@
+import { Promise } from 'juno:async'
+import { openPostgreSQL } from './postgresql-native.ts'
+import { queryServerDatabase, closeServerDatabase } from '../server-table.ts'
+
+export type JsonValue = null | boolean | number | string | any[] | Record<string, any>
+export type SQLScalar = null | boolean | number | BigInt | string | Date | Buffer
+export type SQLParams = (SQLScalar | JsonValue | SQLScalar[] | SQLScalar[][])[]
+
+export type TLSOptions = {
+    ca?: string | string[]
+    cert?: string
+    key?: string
+    rejectUnauthorized?: boolean
+}
+
+export type ConnectionOptions = {
+    host?: string
+    port?: number
+    user?: string
+    password?: string
+    database?: string
+    connectionString?: string
+    application_name?: string
+    statement_timeout?: number
+    query_timeout?: number
+    connectionTimeoutMillis?: number
+    ssl?: boolean | TLSOptions
+}
+
+export type QueryResult<TRow> = {
+    rows: TRow[]
+    rowCount: number?
+    insertId: number | string | BigInt | null
+    command: string?
+}
+
+export type SQLDatabase = {
+    connection: any
+    fun query<TRow = Record<string, any>>(queryText: string, queryParams?: SQLParams, statementName?: string): Promise<QueryResult<TRow>>
+    close(): Promise<null>
+}
+
+export const SQL = {
+    fun open(options?: string | ConnectionOptions): Promise<SQLDatabase> =
+        const connection = await openPostgreSQL(options)
+        return {
+            connection: connection
+            fun query<TRow = Record<string, any>>(queryText: string, queryParams?: SQLParams, statementName?: string): Promise<QueryResult<TRow>> =
+                return queryServerDatabase(connection, queryText, queryParams, statementName)
+            fun close(): Promise<null> =
+                return closeServerDatabase(connection)
+        }
+}

@@ -33,7 +33,37 @@ export async function dropSQLTable({ db, table }: SQLTableHandle): Promise<null>
 }
 
 type Field = string | number
-type SQLRow = Record<string, SQLOutputValue>
+export type SQLRow = Record<string, SQLOutputValue>
+
+export function openSQLDatabase(path: string): DatabaseSync {
+    return new DatabaseSync(path)
+}
+
+export function querySQLDatabase(db: DatabaseSync, queryText: string, queryParams?: readonly unknown[] | null): SQLRow[] {
+    const statement = db.prepare(queryText)
+    const params = (queryParams ?? []).map(sqlValue)
+    if (statement.columns().length > 0) return statement.all(...params).map(row => ({ ...row }))
+    statement.run(...params)
+    return []
+}
+
+export function closeSQLDatabase(db: DatabaseSync): null {
+    db.close()
+    return null
+}
+
+let memoryDatabase: DatabaseSync | undefined
+
+export function queryMemoryDatabase(queryText: string, queryParams?: readonly unknown[] | null): SQLRow[] {
+    memoryDatabase ??= openSQLDatabase(':memory:')
+    return querySQLDatabase(memoryDatabase, queryText, queryParams)
+}
+
+export function closeMemoryDatabase(): null {
+    memoryDatabase?.close()
+    memoryDatabase = undefined
+    return null
+}
 
 function column(handle: SQLTableHandle, field: Field): string {
     const name = String(field)

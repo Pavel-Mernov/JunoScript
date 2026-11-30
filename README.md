@@ -78,14 +78,14 @@ junode --build source.jn
 По умолчанию рядом с `source.jn` создаётся `source.js`. Явный output:
 
 ```sh
-junode --build source.jn --out dist/source.js
+junode --build source.jn -o dist/source.js
 ```
 
 TypeScript wrapper:
 
 ```sh
-junode --build source.jn --target ts
-junode --build source.jn --out dist/source.ts
+junode --build --ts source.jn
+junode --build --ts source.jn -o dist/source.ts
 ```
 
 Текущий `.ts` backend создаёт именованные exports, но пока объявляет их как `any`. Он предназначен для выполнения и проверки module wiring; генерация точных `.d.ts`/TS-сигнатур является отдельным будущим этапом. Точные Juno-типы доступны в `.jn` source и hover расширения.
@@ -1401,12 +1401,12 @@ expect.not.toThrow(() => RegEx('abc'))
 
 ## JunoSQL и SQLite
 
-Модуль [JunoSQL](./JunoSQL/SQLiteTableORM.jn) работает через встроенный `node:sqlite`. Второй аргумент `SQLiteTable<T>()` задаёт путь к файлу базы. По умолчанию используется `:memory:`.
+Модуль [JunoSQL](./JunoSQL/SQLite/SQLiteTableORM.jn) работает через встроенный `node:sqlite`. Второй аргумент `SQLiteTable<T>()` задаёт путь к файлу базы. По умолчанию используется `:memory:`.
 
 Пример для файла `.jn` в корне проекта:
 
 ```junoscript
-import { SQLiteTable } from './JunoSQL/SQLiteTableORM.jn'
+import { SQLiteTable } from './JunoSQL/SQLite/SQLiteTableORM.jn'
 
 type Person = { primaryKey: number, name: string }
 
@@ -1431,6 +1431,31 @@ example()
 - `delete({ where })` удаляет совпавшие строки. Явный вызов `delete({ where: '*' })` удаляет все строки, сохраняя таблицу. `dropTable()` удаляет саму таблицу.
 
 `Entity<T>` преобразует описания `{ varchar: number }` и `{ numeric: number }` в `string` и `number`, а `{ blob: V }` — в `V` на уровне типов JunoScript. `insert()` пока остаётся заготовкой.
+
+### PostgreSQL и MySQL
+
+Импортируйте `SQL` из `JunoSQL/PostgreSQL/sql.jn` или `JunoSQL/MySQL/sql.jn`. `await SQL.open(url)` открывает одно соединение. Вместо URL можно передать объект с настройками подключения и TLS.
+
+```juno
+import { SQL } from './JunoSQL/PostgreSQL/sql.jn'
+import { PostgreSQLTable } from './JunoSQL/PostgreSQL/PostgreSQLTableORM.jn'
+
+type User = { id: number, name: string }
+
+const db = await SQL.open({ database: 'app' })
+const users = PostgreSQLTable<User>(db, 'users', {
+    id: { type: 'integer', primaryKey: true },
+    name: { type: 'text' }
+})
+await users.createTable()
+const result = await db.query<User>('SELECT id, name FROM users WHERE id = $1', [1])
+await db.close()
+```
+
+- PostgreSQL использует `$1`, `$2` и поддерживает массивы, `RETURNING`, `ILIKE` и имя подготовленного запроса как третий аргумент `query`.
+- Для MySQL используйте `MySQLTable` из `MySQLTableORM.jn`, плейсхолдеры `?` и, например, `int` для идентификатора. Запросы выполняются через `mysql2.execute`. По умолчанию большие целые и `DECIMAL` сохраняются строками.
+- `query<TRow>` возвращает `{ rows, rowCount, insertId, command }`. MySQL заполняет `insertId` после вставки, PostgreSQL возвращает команду в `command`. Выбирайте `TRow` по фактическим типам драйвера.
+- ORM поддерживает составные первичные ключи, пакетную вставку, выбор полей и объектные условия. Для изменения или удаления всех строк передайте `where: '*'` явно.
 
 ## VS Code
 
@@ -1492,7 +1517,9 @@ app.listen(3000)
 
 Имена npm-пакетов разрешаются относительно импортирующего .jn-файла с учётом `exports` и `main`. Сборка и запуск используют те же пути, что и анализатор VS Code.
 
-В репозитории `npm run test:packages` собирает все три пакета, упаковывает их и проверяет установку архивов в чистом проекте. Для подготовки архивов вручную:
+SQL-пакеты `@junoscript/juno-sqlite`, `@junoscript/juno-mysql` и `@junoscript/juno-postgres` экспортируют `SQL` из корня пакета. Табличные классы `SQLiteTable`, `MySQLTable` и `PostgreSQLTable` доступны через подмаршрут `/orm`.
+
+В репозитории `npm run test:packages` собирает все шесть пакетов, упаковывает их и проверяет установку архивов в чистом проекте. Для подготовки архивов вручную:
 
 ```sh
 npm ci

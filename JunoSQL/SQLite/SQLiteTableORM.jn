@@ -1,0 +1,129 @@
+import { Promise } from 'juno:async'
+import { Keys } from 'juno:types'
+import { openSQLTable, createSQLTable, dropSQLTable, selectSQLRows, updateSQLRows, deleteSQLRows, closeSQLTable } from './sqlite-native.ts'
+
+type PrimaryKeyType = string | number
+
+type PrimaryKey<Key is PrimaryKeyType | PrimaryKeyType[]> = {
+    primaryKey : Key
+}
+
+export type SQLiteValueType = string 
+    | number 
+    | boolean 
+    | BigInt 
+    | Date 
+    | { varchar : number }
+    | { numeric : number }
+    | { blob : Record<string, any> }
+    | 'real'
+
+export type SQLiteTableObject = Record<string, SQLiteValueType?> &
+    (
+        | PrimaryKey<number>
+        | PrimaryKey<string>
+        | PrimaryKey<PrimaryKeyType[]>
+    )
+
+export type Entity<T is SQLiteTableObject> = {
+    [key : KeyOf<T>] : (T[key] is { varchar : number } ? string 
+                        : T[key] is { numeric : number } | 'real' ? number
+                        : T[key] is { blob : Record<string, any> } ? T[key][blob]
+                        : T[key]
+    )
+}
+
+export type NumberWhereOptions = {
+    '=' ?: number
+    '!=' ?: number
+    '>' ?: number
+    '<' ?: number
+    '>=' ?: number
+    '<=' ?: number
+    'in' ?: number[]
+}
+
+export type StringWhereOptions = {
+    '=' ?: string
+    '!=' ?: string
+    'like' ?: string
+    'alike' ?: string
+    'in' ?: string[]
+}
+
+export type BooleanWhereOptions = {
+    '=' ?: boolean
+    '!=' ?: boolean
+}
+
+export type BigIntWhereOptions = {
+    '=' ?: BigInt
+    '!=' ?: BigInt
+    '>' ?: BigInt
+    '<' ?: BigInt
+    '>=' ?: BigInt
+    '<=' ?: BigInt
+    'in' ?: BigInt[]
+}
+
+export type DateWhereOptions = {
+    '=' ?: Date
+    '!=' ?: Date
+    '>' ?: Date
+    '<' ?: Date
+    '>=' ?: Date
+    '<=' ?: Date
+    'in' ?: Date[]
+}
+
+export type BlobWhereOptions<T is Record<string, any>> = {
+    '=' ?: T
+    '!=' ?: T
+    'in' ?: T[]
+}
+
+export type NullWhereOptions = {
+    'isNull' ?: boolean
+}
+
+export type WhereOptions<T is SQLiteTableObject> = {
+    [key : KeyOf<T>] ?: Entity<T>[key] is number ? NumberWhereOptions :
+                     Entity<T>[key] is string ? StringWhereOptions :
+                     Entity<T>[key] is boolean ? BooleanWhereOptions :
+                     Entity<T>[key] is BigInt ? BigIntWhereOptions :
+                     Entity<T>[key] is Date ? DateWhereOptions :
+                     Entity<T>[key] is Record<string, any> ? BlobWhereOptions<Entity<T>[key]> :
+                     Entity<T>[key] is (string | boolean | BigInt | Date | Record<string, any>?) ? NullWhereOptions :
+                     null
+}
+
+export constructor SQLiteTable<T is SQLiteTableObject> {
+    fun (tableName: string = '', databasePath: string = ':memory:') =
+        const keys = Keys<T>()
+        const table = openSQLTable(tableName, databasePath, keys)
+
+        type TEntity = Entity<T>
+
+        return {
+            fun createTable() =
+                await createSQLTable(table)
+                return this
+            fun dropTable() =
+                await dropSQLTable(table)
+                return this
+            fun insert(rows : TEntity | TEntity[]) =
+                # сделай добавление
+                return this
+            fun select(options?: { where ?: WhereOptions<T> | (entity ?: TEntity) => boolean, fields?: '*' | KeyOf<T> | KeyOf<T>[] }): Promise<TEntity[]> =
+                return selectSQLRows(table, options)
+            fun update(options : { where : '*' | WhereOptions<T> | (entity ?: TEntity) => boolean, newObject: Partial<TEntity> }) =
+                await updateSQLRows(table, options)
+                return this
+            fun delete(options: { where: '*' | WhereOptions<T> | (entity ?: TEntity) => boolean }) =
+                await deleteSQLRows(table, options)
+                return this
+            fun close() =
+                await closeSQLTable(table)
+                return this
+        }
+}
