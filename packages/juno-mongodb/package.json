@@ -1,0 +1,25 @@
+{
+  "name": "@junoscript/juno-mongodb",
+  "version": "0.1.0",
+  "description": "MongoDB client for JunoScript",
+  "main": "./dist/mongodb.jn",
+  "exports": "./dist/mongodb.jn",
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "scripts": {
+    "prepack": "node ../../scripts/stage-npm.cjs juno-mongodb"
+  },
+  "peerDependencies": {
+    "@junoscript/juno": "^0.1.2"
+  },
+  "dependencies": {
+    "mongodb": "^7.0.0"
+  }
+}

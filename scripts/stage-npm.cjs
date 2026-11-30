@@ -20,6 +20,7 @@ const files = {
         [`dist/Modules/${module}.${extension}`, `dist/${module}.${extension}`]
     )),
     'juno-express': ['expressServer.jn', 'express-native.cjs'].map(file => [`JunoExpress/${file}`, `dist/${file}`]),
+    'juno-mongodb': [['MongoDB/mongodb.jn', 'dist/mongodb.jn']],
     'juno-sqlite': sqlFiles('SQLite', 'sqlite'),
     'juno-mysql': sqlFiles('MySQL', 'mysql'),
     'juno-postgres': sqlFiles('PostgreSQL', 'postgresql')
