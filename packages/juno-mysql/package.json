@@ -1,6 +1,6 @@
 {
   "name": "@junoscript/juno-mysql",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "MySQL query and table API for JunoScript",
   "main": "./dist/MySQL/sql.jn",
   "exports": {

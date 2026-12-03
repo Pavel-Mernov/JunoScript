@@ -22,8 +22,8 @@ checkOutput('mutable:', source.asMutable().name)
 checkOutput('deep frozen copy:', source.toDeepFreezed().name)
 
 const fromEntries = Object.from([['one', 1], ['two', 2]])
-checkOutput('from entries:', fromEntries)
-checkOutput('from json:', Object.fromJSON('{"ok":true,"count":2}'))
+checkOutput('from entries:', fromEntries.toJSON())
+checkOutput('from json:', Object.fromJSON('{"ok":true,"count":2}').toJSON())
 
 const sealedObject = {
     sealed value: 1

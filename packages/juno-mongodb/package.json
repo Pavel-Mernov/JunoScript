@@ -1,6 +1,6 @@
 {
   "name": "@junoscript/juno-mongodb",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "MongoDB client for JunoScript",
   "main": "./dist/mongodb.jn",
   "exports": "./dist/mongodb.jn",

@@ -13,6 +13,7 @@ const sqlFiles = (database, driver) => [
 const files = {
     juno: [
         'dist/CLI', 'dist/Lexer', 'dist/Modules', 'dist/Runtime',
+        'dist/types/bigint.js', 'dist/types/bigint.d.ts',
         'dist/vscode-junoscript/src/language.js', 'dist/vscode-junoscript/src/language.d.ts',
         'types', 'Modules/async.ts', 'Modules/juno-node-fs.ts', 'Modules/juno-test.jn'
     ].map(file => [file, file]),

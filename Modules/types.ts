@@ -1,5 +1,9 @@
 /** TypeScript utility types re-exported as a module for project consumers. */
 import type { TypeMember, TypeNode } from '../Lexer/parser'
+import { BigInt } from '../types/bigint'
+
+export { BigInt }
+export type { BigIntConstructor } from '../types/bigint'
 
 export type Partial<T> = { [P in keyof T]?: T[P] }
 export type Required<T> = { [P in keyof T]-?: T[P] }
@@ -128,5 +132,5 @@ function createDate(value?: string | number | Date): Date {
 }
 export { createDate as Date }
 
-export const types = { Partial, Required, Readonly, Pick, Omit, KeyOf, Exclude, Items, Keys, Date: createDate }
+export const types = { Partial, Required, Readonly, Pick, Omit, KeyOf, Exclude, Items, Keys, Date: createDate, BigInt }
 export default types

@@ -2395,7 +2395,18 @@ function instantiate(type, generics, args, defaults = [], receiver) {
       const tuple = rest?.kind === "ObjectType" ? rest.members.filter((member) => /^\d+$/.test(member.name)).map((member) => member.type) : rest?.kind === "GenericType" && rest.name === "Tuple" ? rest.args : void 0;
       return { ...node, params: [...node.params.map(replace), ...tuple ?? []], rest: tuple ? void 0 : rest, result: replace(node.result) };
     }
-    if (node.kind === "ObjectType") return { ...node, members: node.members.map((member) => ({ ...member, type: replace(member.type), indexType: member.indexType ? replace(member.indexType) : void 0, params: member.params?.map((param) => ({ ...param, type: param.type ? replace(param.type) : void 0 })) })) };
+    if (node.kind === "ObjectType") return { ...node, members: node.members.map((member) => {
+      const memberArgs = generics.map((name) => member.generics?.includes(name) ? named(name) : map.get(name));
+      const replaceMember = (part) => member.generics?.length ? instantiate(part, generics, memberArgs, [], receiver) : replace(part);
+      return {
+        ...member,
+        type: replaceMember(member.type),
+        indexType: member.indexType && replaceMember(member.indexType),
+        params: member.params?.map((param) => ({ ...param, type: param.type && replaceMember(param.type) })),
+        genericConstraints: member.genericConstraints?.map((constraint) => constraint && replaceMember(constraint)),
+        genericDefaults: member.genericDefaults?.map((defaultType) => defaultType && replaceMember(defaultType))
+      };
+    }) };
     return node;
   };
   return replace(type);
@@ -2408,6 +2419,7 @@ function resolveType(type, env) {
   }
   if (type.kind === "GenericType") {
     if (type.name === "Promise") return { ...type, args: [awaitedType(type.args[0] ?? named("any"))] };
+    if (type.name === "Tuple") return { ...type, args: type.args.map((argument) => resolveType(argument, env)) };
     const symbol = env.get(type.name);
     if (symbol?.kind === "type") return resolveType(instantiate(symbol.value, symbol.generics, type.args, symbol.genericDefaults), env);
     if (["Partial", "Required", "Readonly", "Pick", "Omit", "KeyOf", "Exclude"].includes(type.name) && type.args[0]) {
@@ -2444,14 +2456,16 @@ function resolveType(type, env) {
         else if (type.name === "Required") members = members.map((member) => ({ ...member, optional: false }));
         else if (type.name === "Readonly") members = members.map((member) => ({ ...member, readonly: true }));
         else if (type.name === "Pick" || type.name === "Omit") {
+          const keyType = type.args[1] && resolveType(type.args[1], env);
+          if (keyType?.kind === "NamedType" && !isNamedType(keyType, "never")) return { ...type, args: [source, keyType] };
           const keysOf = (node) => {
             if (!node) return [];
-            if (node.kind === "LiteralType" && typeof node.value === "string") return [node.value];
+            if (node.kind === "LiteralType" && (typeof node.value === "string" || typeof node.value === "number")) return [String(node.value)];
             if (node.kind === "UnionType") return node.types.flatMap(keysOf);
             if (node.kind === "ArrayType") return keysOf(node.element);
             return [];
           };
-          const keys = new Set(keysOf(type.args[1]));
+          const keys = new Set(keysOf(keyType));
           members = members.filter((member) => type.name === "Pick" ? keys.has(member.name) : !keys.has(member.name));
         }
         return { ...source, members };
@@ -2503,6 +2517,7 @@ function resolveType(type, env) {
   if (type.kind === "ObjectType") return { ...type, members: type.members.flatMap((member) => {
     const signatureEnv = new Map(env);
     for (const [name, symbol] of signatureEnv) if (symbol.kind === "type" && symbol.typeParameter) signatureEnv.delete(name);
+    for (const name of member.generics ?? []) signatureEnv.delete(name);
     const indexType = member.indexType ? resolveType(member.indexType, signatureEnv) : void 0;
     if (member.indexType?.kind === "GenericType" && member.indexType.name === "KeyOf" && (indexType?.kind === "GenericType" || isNamedType(indexType, "any"))) {
       return [member];
@@ -2523,7 +2538,14 @@ function resolveType(type, env) {
     }
     const memberEnv = indexType ? new Map(signatureEnv) : signatureEnv;
     if (indexType) memberEnv.set(member.name, { kind: "type", generics: [], value: indexType });
-    return [{ ...member, type: resolveType(member.type, memberEnv), indexType, params: member.params?.map((param) => ({ ...param, type: param.type ? resolveType(param.type, memberEnv) : void 0 })) }];
+    return [{
+      ...member,
+      type: resolveType(member.type, memberEnv),
+      indexType,
+      params: member.params?.map((param) => ({ ...param, type: param.type ? resolveType(param.type, memberEnv) : void 0 })),
+      genericConstraints: member.genericConstraints?.map((constraint) => constraint && resolveType(constraint, memberEnv)),
+      genericDefaults: member.genericDefaults?.map((defaultType) => defaultType && resolveType(defaultType, memberEnv))
+    }];
   }) };
   if (type.kind === "FunctionType") return { ...type, params: type.params.map((param) => resolveType(param, env)), result: resolveType(type.result, env) };
   return type;
@@ -3340,6 +3362,7 @@ function hostDeclarations(source) {
   };
   const resolveLocalType = (type, resolving = /* @__PURE__ */ new Set()) => {
     if (type.kind === "NamedType") {
+      if (type.name === "bigint") return named("BigInt");
       const local = localTypes.get(type.name);
       if (local && !resolving.has(type.name)) return resolveLocalType(local, /* @__PURE__ */ new Set([...resolving, type.name]));
       return type;
@@ -3398,7 +3421,8 @@ function hostDeclarations(source) {
       else if (character === "}") depth--;
     }
     const generics = match[2]?.split(",").map((item) => item.trim().split(/\s+(?:extends|is)\s+|\s*=/)[0]) ?? [];
-    const value = hostType(`{${source.slice(start, Math.max(start, end - 1))}}`);
+    const body = source.slice(start, Math.max(start, end - 1));
+    const value = hostType(`{${body.replace(/^(\s*)(?=\()/gm, "$1fun ")}}`);
     localTypes.set(match[1], value);
     exportedTypes.push({ name: match[1], generics, value });
   }
@@ -3863,8 +3887,8 @@ function importedDeclarations(statements, filePath, seen = /* @__PURE__ */ new S
       }
     }
   }
-  const junoConstructors = ["Boolean", "Number", "String"];
-  for (const name of junoConstructors) if (statements.some((item) => item.kind === "Import" && item.module === "juno" && item.namedImports.includes(name))) {
+  const junoConstructors = ["Boolean", "Number", "BigInt", "String"];
+  for (const name of junoConstructors) if (statements.some((item) => item.kind === "Import" && item.module === (name === "BigInt" ? "juno:types" : "juno") && item.namedImports.includes(name))) {
     let directory = path2.dirname(path2.resolve(filePath ?? process.cwd()));
     let base;
     while (true) {
@@ -4501,13 +4525,16 @@ function inferExpression(expression, env) {
       const constructorMethod = constructorMethodForCall(expression.callee, expression.args, env, expression.typeArguments);
       if (constructorMethod) return constructorMethod.returnType;
       if (expression.callee.kind === "Member") {
-        if (expression.callee.property === "pick" || expression.callee.property === "omit") {
-          return pickOmitResult(inferExpression(expression.callee.object, env), expression.args, expression.callee.property === "omit", env);
+        const { object, property } = expression.callee;
+        const owner = inferExpression(object, env);
+        const member = lookupMember(owner, property, env);
+        if ((property === "pick" || property === "omit") && !(isFunctionSymbol(member) && member.returnType.kind === "GenericType" && ["Pick", "Omit"].includes(member.returnType.name))) {
+          return pickOmitResult(owner, expression.args, property === "omit", env);
         }
-        const member = lookupMember(inferExpression(expression.callee.object, env), expression.callee.property, env);
         if (isFunctionSymbol(member) && member.generics?.length) {
           const symbol = { kind: "fun", generics: member.generics, genericConstraints: member.genericConstraints, genericDefaults: member.genericDefaults, params: member.params, returnType: member.returnType };
-          return instantiate(member.returnType, member.generics, functionGenericArguments(symbol, expression, env));
+          const result = instantiate(member.returnType, member.generics, functionGenericArguments(symbol, expression, env));
+          return property === "pick" || property === "omit" ? resolveType(result, env) : result;
         }
       }
       if (expression.callee.kind === "Member" && expression.callee.property === "as" && expression.typeArguments?.length) return expression.typeArguments[0];
@@ -4768,7 +4795,7 @@ function compactType(type, depth = 0) {
         if (member.indexType) return `${childIndent}[${member.name}: ${compactType(member.indexType, depth + 1)}]${member.optional ? "?" : ""}: ${compactType(member.type, depth + 1)};`;
         if (member.accessor === "get") return `${childIndent}${member.sealed ? "sealed " : ""}get ${member.name}(): ${compactType(member.type, depth + 1)};`;
         if (member.accessor === "set") return `${childIndent}${member.sealed ? "sealed " : ""}set ${member.name}(${params}): void;`;
-        if (member.method) return `${childIndent}${modifier}${member.name}${optional}(${params}): ${compactType(member.type, depth + 1)};`;
+        if (member.method) return `${childIndent}${modifier}${member.name}${optional}${printGenerics(member.generics ?? [], member.genericConstraints, member.genericDefaults)}(${params}): ${compactType(member.type, depth + 1)};`;
         return `${childIndent}${modifier}${member.name}${optional}: ${compactType(member.type, depth + 1)};`;
       });
       return `{

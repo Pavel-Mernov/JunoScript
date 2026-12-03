@@ -14,7 +14,7 @@ const npm = (args, cwd) => execFileSync(process.execPath, [process.env.npm_execp
 async function checkPackages() {
     const archives = JSON.parse(npm(['pack', '--workspaces', '--json', '--pack-destination', temp], root))
     assert.deepEqual(archives.map(archive => archive.name).sort(), [
-        '@junoscript/juno', '@junoscript/juno-express', '@junoscript/juno-mysql',
+        '@junoscript/juno', '@junoscript/juno-express', '@junoscript/juno-mongodb', '@junoscript/juno-mysql',
         '@junoscript/juno-node', '@junoscript/juno-postgres', '@junoscript/juno-sqlite'
     ])
     const project = join(temp, 'project')

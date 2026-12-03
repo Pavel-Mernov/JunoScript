@@ -1,6 +1,6 @@
 {
   "name": "@junoscript/juno-node",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "Node.js console, environment and filesystem helpers for JunoScript",
   "main": "./dist/juno-node.js",
   "types": "./dist/juno-node.d.ts",

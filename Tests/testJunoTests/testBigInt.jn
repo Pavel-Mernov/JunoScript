@@ -1,0 +1,10 @@
+import { BigInt } from 'juno:types'
+import { expect } from 'juno:test'
+
+const text: string = '9007199254740993'
+const parsed = BigInt(text)
+expect.toBeEqual(parsed, 9007199254740993n)
+expect.toBeEqual(BigInt(42), 42n)
+expect.toBeEqual(BigInt(parsed), parsed)
+expect.toBeEqual(BigInt.asIntN(8, 255n), -1n)
+expect.toBeEqual(BigInt.asUintN(8, -1n), 255n)
