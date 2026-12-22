@@ -1,0 +1,35 @@
+{
+  "name": "vite-plugin-junoscript",
+  "version": "0.1.0",
+  "description": "Vite integration for compiling JunoScript modules for the browser",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "npm run build && node --test test/plugin.test.mjs"
+  },
+  "peerDependencies": {
+    "vite": "^5.0.0 || ^6.0.0 || ^7.0.0"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vite": "^7.0.0"
+  },
+  "keywords": [
+    "vite",
+    "junoscript",
+    "jn"
+  ],
+  "license": "MIT"
+}
