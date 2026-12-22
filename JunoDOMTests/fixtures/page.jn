@@ -1,0 +1,2 @@
+import { document } from 'juno:browser'
+document.querySelector('#title').textContent += ' → external'

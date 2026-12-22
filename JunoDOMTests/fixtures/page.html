@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<title>JunoScript page test</title>
+<h1 id="title">Loading</h1>
+<script type="text/junoscript">
+import { document } from 'juno:browser'
+document.querySelector('#title').textContent = 'Inline'
+</script>
+<script type="text/junoscript" src="./page.jn"></script>
+<script type="text/junoscript">
+import { document } from 'juno:browser'
+document.querySelector('#title').textContent += ' → done'
+</script>
+<script type="module">
+  import { runJunoScripts } from '../../junoDOM/DOM/dist/loader.js'
+  await runJunoScripts()
+</script>
+</html>
