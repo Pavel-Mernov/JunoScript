@@ -1,0 +1,23 @@
+{
+  "name": "juno-zustand",
+  "version": "0.1.0",
+  "description": "Zustand hooks for Juno React components",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js"
+    }
+  },
+  "files": [
+    "index.js",
+    "index.d.ts",
+    "README.md"
+  ],
+  "peerDependencies": {
+    "juno-react": "^0.1.0",
+    "react": "^18.0.0 || ^19.0.0",
+    "zustand": "^5.0.0"
+  },
+  "license": "MIT"
+}

@@ -18,6 +18,7 @@ rmSync(generated, { recursive: true, force: true })
 mkdirSync(generated, { recursive: true })
 
 try {
+    run(process.execPath, [path.join(__dirname, 'nullInterop.cjs')])
     run(process.execPath, [path.join(__dirname, 'checkInference.cjs')])
 
     const build = (source, output, target = 'js') => run(process.execPath, [

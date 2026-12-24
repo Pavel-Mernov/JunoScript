@@ -1,0 +1,20 @@
+{
+  "name": "juno-i18n",
+  "version": "0.1.0",
+  "description": "react-i18next integration for Juno React hook dictionaries",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.js"
+    }
+  },
+  "files": ["index.js", "index.d.ts", "README.md"],
+  "peerDependencies": {
+    "i18next": "^25.0.0",
+    "juno-react": "^0.1.0",
+    "react": "^18.0.0 || ^19.0.0",
+    "react-i18next": "^16.0.0"
+  },
+  "license": "MIT"
+}

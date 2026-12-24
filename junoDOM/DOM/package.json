@@ -27,5 +27,8 @@
   "devDependencies": {
     "typescript": "^5.9.3"
   },
+  "dependencies": {
+    "acorn": "^8.19.2"
+  },
   "license": "MIT"
 }

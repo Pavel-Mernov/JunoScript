@@ -833,6 +833,7 @@ export class Parser {
         if (this.match('Keyword', 'true')) return { kind: 'Literal', value: true, loc: this.loc(this.tokens[this.pos - 1]) }
         if (this.match('Keyword', 'false')) return { kind: 'Literal', value: false, loc: this.loc(this.tokens[this.pos - 1]) }
         if (this.match('Keyword', 'null')) return { kind: 'Literal', value: null, loc: this.loc(this.tokens[this.pos - 1]) }
+        if (this.is('Keyword', 'undefined')) this.fail("JunoScript has no 'undefined' literal; use 'null'")
         if (this.match('Identifier')) {
             const token = this.tokens[this.pos - 1]
             const name = String(this.value(token))

@@ -413,7 +413,7 @@ export class Interpreter {
 
     private evaluate(expression: Expression, env: Environment): any {
         try {
-            return this.evaluateExpression(expression, env)
+            return this.evaluateExpression(expression, env) ?? null
         } catch (error) {
             this.addExpressionFrame(error, expression, env)
             throw error
@@ -945,7 +945,7 @@ export class Interpreter {
 
     private async evaluateAsync(expression: Expression, env: Environment): Promise<any> {
         try {
-            return await this.evaluateExpressionAsync(expression, env)
+            return (await this.evaluateExpressionAsync(expression, env)) ?? null
         } catch (error) {
             this.addExpressionFrame(error, expression, env)
             throw error
@@ -1121,7 +1121,7 @@ export class Interpreter {
 
     private toNativeValue(value: unknown): unknown {
         if ((value as any)?.__junoFunction) {
-            return (...args: unknown[]) => this.toNativeValue(this.callFunction(value as RuntimeFunction, args))
+        return (...args: unknown[]) => this.toNativeValue(this.callFunction(value as RuntimeFunction, args.map(argument => argument ?? null)))
         }
         if (value === null || typeof value !== 'object') return value
 
@@ -1193,6 +1193,7 @@ export class Interpreter {
     }
 
     private adaptNativeValue(value: any): any {
+        if (value === undefined) return null
         if (typeof value === 'function') {
             const source = Function.prototype.toString.call(value)
             if (/^class\s/.test(source)) {
@@ -1203,13 +1204,13 @@ export class Interpreter {
             }
             return value
         }
-        if (value === null || value === undefined || typeof value !== 'object') return value
+        if (value === null || typeof value !== 'object') return value
         if (typeof value.iterator === 'function' || typeof value[Symbol.iterator] !== 'function') return value
         const iterator = function(this: any): () => ({ value: unknown } | null) {
             const native = value[Symbol.iterator].call(value) as Iterator<unknown>
             return () => {
                 const next = native.next()
-                return next.done ? null : { value: next.value }
+                return next.done ? null : { value: next.value ?? null }
             }
         }
         if (Object.isExtensible(value)) {
@@ -1224,7 +1225,7 @@ export class Interpreter {
 
     private declare(env: Environment, name: string, value: unknown, mutable: boolean, declaredType?: TypeNode): void {
         if (env.bindings.has(name)) throw new SyntaxError(`Duplicate declaration '${name}' in the same scope`)
-        env.bindings.set(name, { value, mutable, declaredType })
+        env.bindings.set(name, { value: value ?? null, mutable, declaredType })
     }
 
     private childEnvironment(parent: Environment): Environment { return { bindings: new Map(), types: new Map(), parent } }
@@ -1249,7 +1250,7 @@ export class Interpreter {
     }
 
     private toJunoString(value: unknown): string {
-        if (value === null || value === undefined) return String(value)
+        if (value == null) return 'null'
         if ((typeof value === 'object' || typeof value === 'function') && value !== null) {
             const method = (value as any).toString
             if (typeof method === 'function') return String(method.call(value))
@@ -2108,6 +2109,7 @@ export class Interpreter {
 }
 
 function deepEqual(a: any, b: any, seen = new WeakMap<object, WeakSet<object>>()): boolean {
+    if (a == null || b == null) return a == null && b == null
     if (a === b || typeof a === 'number' && typeof b === 'number' && Number.isNaN(a) && Number.isNaN(b)) return true
     if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false
     if (Array.isArray(a) !== Array.isArray(b)) return false
@@ -2167,7 +2169,7 @@ function stringifyJunoObject(value: object): string {
     return JSON.stringify(value, (_key, item) => {
         if (item && typeof item === 'object' && item.__junoFunction) return undefined
         if (typeof item === 'bigint') return String(item)
-        return item
+        return item ?? null
     }) ?? 'null'
 }
 

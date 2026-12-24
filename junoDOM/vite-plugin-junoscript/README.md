@@ -16,7 +16,7 @@ npm install -D vite vite-plugin-junoscript
 // vite.config.ts
 import { defineConfig } from 'vite'
 import junoScript from 'vite-plugin-junoscript'
-import { compileForBrowser } from '@junoscript/dom/compiler'
+import { compileForBrowser } from '@junoscript/juno-dom/compiler'
 
 export default defineConfig({
   plugins: [
